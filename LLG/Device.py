@@ -542,7 +542,7 @@ class IFTDevice:
             selected,
             (3, 3),
         )
-        polarization_weight = self.polarization[:, None] * self.polarization.conj()[None, :]
+        polarization_weight = self.polarization.conj()[:, None] * self.polarization[None, :]
         contracted_coefficients = np.einsum(
             "ab,fmab->fm",
             polarization_weight,
