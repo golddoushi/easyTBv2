@@ -138,3 +138,16 @@ def setModel():
     model.setFermi(fermi)
 
     return model, mainDir
+
+def setNPHEFixture(name):
+    """Spin-paired TB fixtures. The toy energy reference is zero eV."""
+    if name in ("BN_afm_soc", "BN_fm_soc", "BN_fm_rashiba"):
+        directory, seed = "./mcalc/BN", name
+    elif name in ("2D-random-spin-ife", "2D-rashba-ife"):
+        directory, seed = "./mcalc/" + name, "wannier90"
+    else:
+        raise ValueError(f"Unknown spin NPHE fixture {name}")
+    system = System_tb(mainDir=directory, hamR=seed, ispin=2,
+                       projections={"H": (0,), "B": (0,), "N": (0,)})
+    system.setFermi(0.)
+    return system, directory

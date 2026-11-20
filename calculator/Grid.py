@@ -509,10 +509,11 @@ class FermiScan(Energy):
         Emax, Emin=np.max(self.fermiList)+20*self.kBT, np.min(self.fermiList)-20*self.kBT
         condition_energyInRange=np.sum((self.energies>Emin) * (self.energies<Emax),axis=(0,1,2,))
         self.ibmin, self.ibmax= 0, self.energies.shape[-1]-1
-        while(condition_energyInRange[self.ibmin]<0.5):
-            self.ibmin+=1
-        while(condition_energyInRange[self.ibmax]<0.5):
-            self.ibmax-=1
+        active = np.flatnonzero(condition_energyInRange)
+        if active.size:
+            self.ibmin, self.ibmax = active[0], active[-1]
+        # A gapped FFT submesh can miss the entire thermal window. Keep all
+        # bands there so their thermally suppressed weights are still valid.
         # Fermi weight for each band (in energy window)
         self.fermiWeight = self.fd_energy_derivative[..., self.ibmin:self.ibmax+1]
         if self.verbose==2: showElapsedTime(extraInfo=f"Band index window: {self.ibmin=} {self.ibmax=}")
