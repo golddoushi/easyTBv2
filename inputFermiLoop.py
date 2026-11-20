@@ -50,7 +50,7 @@ def extractPeriodicContours(energy2D:np.ndarray, level:float):
     return contours
 
 
-def evaluate(model, points, workers, spin=False, orbital=False, soc=False):
+def evaluate(model, points, workers, spin=False, orbital=False, soc=False, atom_weights=False):
     cls = (SpinOrbitalExpectationOnPath if soc or (spin and orbital) else
            SpinExpectationOnPath if spin else OrbitalExpectationOnPath if orbital else EnergyOnPath)
     chunks = [x for x in np.array_split(points,min(workers,len(points))) if len(x)]
@@ -60,6 +60,14 @@ def evaluate(model, points, workers, spin=False, orbital=False, soc=False):
         for enabled,key,attr in [(spin,'spin','spin_eig'),(orbital,'orbital','orbital_eig'),(soc,'soc','spinOrbital_eig')]:
             if enabled:
                 result[key]=np.diagonal(getattr(calc,attr),axis1=-2,axis2=-1).real
+        if atom_weights:
+            u=calc.vectors
+            metric_u=calc.O_K_AO @ u if model.overlap else u
+            weights=np.zeros((len(chunk),len(model.atomicOrbInfoList),u.shape[-1]))
+            for atom,info in enumerate(model.atomicOrbInfoList):
+                indices=[orb for shell in info['orbital index'] for orb in shell]
+                weights[:,atom,:]=np.sum(u[:,indices,:].conj()*metric_u[:,indices,:],axis=1).real
+            result['atom_weights']=weights
         return result
     with threadpool_limits(limits=1), ThreadPoolExecutor(max_workers=workers) as pool:
         results=list(pool.map(compute,chunks))
@@ -88,9 +96,11 @@ def run(model, main_dir, options):
         columns += ['muLx_muB','muLy_muB','muLz_muB']
     if options.soc: 
         columns += ['ACA_LdotS_hbar2']
+    if options.atom_weights:
+        columns += [f'atom_{i}_weight' for i in range(len(model.atomicOrbInfoList))]
     rows=[]
     if loops:
-        values=evaluate(model,np.concatenate(loops),options.workers,options.spin,options.orbital,options.soc)
+        values=evaluate(model,np.concatenate(loops),options.workers,options.spin,options.orbital,options.soc,options.atom_weights)
         offset=0
         for i,(loop,band) in enumerate(zip(loops,bands)):
             sl=slice(offset,offset+len(loop)); offset+=len(loop)
@@ -98,36 +108,48 @@ def run(model, main_dir, options):
             # reciLattice columns are reciprocal vectors, as in legacy export.
             cart=loop@model.reciLattice.T
             row=np.column_stack([np.full(len(loop),i),np.full(len(loop),band),loop,cart,energy,energy-ef])
-            for key in ('spin','orbital','soc'):
+            for key in ('spin','orbital','soc','atom_weights'):
                 if key in values:
                     val=values[key][sl,...,band]
                     row=np.column_stack([row,val])
             rows.append(row)
     data=np.concatenate(rows) if rows else np.empty((0,len(columns)))
     np.savetxt(output/'fermi_loops.csv',data,delimiter=',',header=','.join(columns),comments='')
-    np.savez_compressed(output/'fermi_loops.npz',data=data,columns=np.array(columns),fermi_eV=ef,energies=energies)
+    np.savez_compressed(output/'fermi_loops.npz',data=data,columns=np.array(columns),fermi_eV=ef,energies=energies,atom_labels=np.array([str(info.get('label',i)) for i,info in enumerate(model.atomicOrbInfoList)]))
     summary=dict(parameters=vars(options),fermi_eV=ef,loops=len(loops),points=len(data),
         max_energy_error_eV=float(np.max(abs(data[:,9]))) if len(data) else None,
         convention='Primitive reciprocal parallelogram; boundary-crossing loops are separate segments; ACA moments; zero-based bands. Degenerate-state colors may depend on eigenbasis.')
     (output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
-    plot(data,columns,output,options.component)
+    plot(data,columns,output,options.component,options.iatoms)
     print(json.dumps(summary,indent=2))
     return data,columns
 
 
-def plot(data,columns,output,component):
+def selected_atom_weights(data, columns, iatoms):
+    if iatoms is None: return np.ones(len(data))
+    names=[f'atom_{i}_weight' for i in sorted(set(iatoms))]
+    if any(i<0 for i in iatoms) or any(name not in columns for name in names):
+        raise ValueError('Selected atom weights unavailable. Compute with --atom-weights first; atom indices are zero-based.')
+    return data[:,[columns.index(name) for name in names]].sum(axis=1)
+
+
+def plot(data,columns,output,component,iatoms=None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
+    weights=selected_atom_weights(data,columns,iatoms)
     fields=[name for name in (f'muS{component}_muB',f'muL{component}_muB','ACA_LdotS_hbar2') if name in columns]
     fields=fields or [None]
     fig,axes=plt.subplots(1,len(fields),figsize=(5*len(fields),5),squeeze=False,constrained_layout=True)
     for ax,field in zip(axes.flat,fields):
         if len(data):
-            segments=[]; colors=[]
+            segments=[]; colors=[]; alphas=[]
             for index in np.unique(data[:,0]):
-                row=data[data[:,0]==index]
+                mask=data[:,0]==index
+                row=data[mask]
+                weight=weights[mask]
+                alphas.extend(np.clip((weight[:-1]+weight[1:])/2,0,1))
                 segments.extend(np.stack([row[:-1,5:7],row[1:,5:7]],axis=1))
                 if field:
                     value=row[:,columns.index(field)]
@@ -139,19 +161,26 @@ def plot(data,columns,output,component):
                 fig.colorbar(collection,ax=ax,label=field)
             else: 
                 collection.set_color('black')
+            collection.set_alpha(np.asarray(alphas))
             ax.add_collection(collection); ax.autoscale()
         else: 
             ax.text(.5,.5,'No Fermi contours on this mesh',ha='center',transform=ax.transAxes)
         ax.set(title=field or 'Fermi contours',xlabel='kx (1/Angstrom)',ylabel='ky (1/Angstrom)',aspect='equal')
-    fig.savefig(output/'fermi_loops.png',dpi=180)
+    suffix='' if iatoms is None else '_atoms_'+'_'.join(map(str,sorted(set(iatoms))))
+    if iatoms is not None: fig.suptitle('Opacity = selected atom weight (clipped to [0,1]); atoms '+str(sorted(set(iatoms))))
+    fig.savefig(output/f'fermi_loops{suffix}.png',dpi=180)
     plt.close(fig)
 
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--subdir',default='fermi_loops')
+    p.add_argument('--subdir',default='fermi_loops',help='the sub-directory to store the data')
     for flag in ('spin','orbital','soc'): 
         p.add_argument('--'+flag,action='store_true')
+    p.add_argument('--atom-weights',action='store_true',help='Compute and save weights of every atom (default: off)')
+    p.add_argument('--iatoms',type=int,nargs='+',help='Zero-based atoms whose summed weight controls plot opacity')
+    p.add_argument('--plot-only',action='store_true',help='Read saved loop data; do not compute eigenstates')
+    p.add_argument('--data-dir',help='Saved output directory for plot-only; avoids loading modelSetting')
     p.add_argument('--workers',type=int,default=8)
     p.add_argument('--grid',type=int,nargs='+',default=[96,96],help='Nx Ny, optionally followed by 1')
     p.add_argument('--mu',type=float,default=0.,help='Energy offset from model.fermi, eV')
@@ -162,8 +191,22 @@ def main(argv=None):
     if len(options.grid) not in (2,3) or min(options.grid[:2])<3 or (len(options.grid)==3 and options.grid[2]!=1): 
         p.error('Use --grid Nx Ny [1], with Nx,Ny>=3')
     
+    if options.data_dir and not options.plot_only: p.error('--data-dir is for --plot-only')
+    if options.plot_only:
+        if options.data_dir:
+            output=Path(options.data_dir)
+        else:
+            from modelSetting import setModel
+            _,main_dir=setModel()
+            output=Path(main_dir)/options.subdir
+        with np.load(output/'fermi_loops.npz') as stored:
+            plot(stored['data'],stored['columns'].tolist(),output,options.component,options.iatoms)
+        return
+    if options.iatoms is not None and not options.atom_weights:
+        p.error('Use --atom-weights when computing, or --plot-only to select saved atoms')
     from modelSetting import setModel
     model,main_dir=setModel()
+    if options.iatoms is not None and max(options.iatoms)>=len(model.atomicOrbInfoList): p.error('Atom index out of range')
     run(model,main_dir,options)
 
 if __name__=='__main__': main()
