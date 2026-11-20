@@ -43,7 +43,6 @@ def run(model, main_dir, o):
         return np.mean(job.results, axis=0)
 
     shells = [(i, range(len(atom["orbital index"]))) for i, atom in enumerate(model.atomicOrbInfoList)]
-    bcp = average(model, bcp_worker)
     fields = []
     for axis in np.eye(3)[:2]:
         pair = []
@@ -65,25 +64,35 @@ def run(model, main_dir, o):
     angles = np.asarray(o.angles)
     directions = np.stack((np.cos(np.deg2rad(angles)), np.sin(np.deg2rad(angles))))
     lg_angle = np.einsum("da,dfi->afi", directions, static[:,:,0,0,:].real)
-    bcp_angle = MU_B*np.einsum("da,fid->afi", directions, bcp[:,:,0,0,:2])
-    rows = [(a, energy, *lg_angle[i,j,:2], *bcp_angle[i,j,:2])
+    values = lg_angle[:,:,:2]
+    header = "angle_deg,mu_eV,lg_x_per_T,lg_y_per_T"
+    tensors = dict(mu_eV=mu, lg_raw=raw)
+    if o.bcp:
+        bcp = average(model, bcp_worker)
+        bcp_angle = MU_B*np.einsum("da,fid->afi", directions, bcp[:,:2,0,0,:2])
+        values = np.concatenate((values, bcp_angle), axis=-1)
+        header += ",bcp_x_per_T,bcp_y_per_T"
+        tensors["bcp_raw"] = bcp
+    rows = [(a, energy, *values[i,j])
             for i,a in enumerate(angles) for j,energy in enumerate(mu)]
     np.savetxt(out/"angular.csv", rows, delimiter=",", comments="",
-               header="angle_deg,mu_eV,lg_x_per_T,lg_y_per_T,bcp_x_per_T,bcp_y_per_T")
-    np.savez_compressed(out/"tensors.npz", mu_eV=mu, lg_raw=raw, bcp_raw=bcp)
+               header=header)
+    np.savez_compressed(out/"tensors.npz", **tensors)
     min_fft = np.where(np.asarray(model.mp_grid) > 1, np.asarray(model.mp_grid)+1, 1)
     config = dict(vars(o), actual_grid=np.maximum(o.grid, min_fft).tolist(),
                   model_directory=str(Path(main_dir).resolve()),
                   reference_eV=model.fermi, mu_B_eV_per_T=MU_B,
                   lg_raw_axes="B axis (x,y), sign (+,-), mu, drive1, drive2, current",
-                  bcp_raw_axes="mu, current, drive1, drive2, B axis",
                   angular_units="native BZ-averaged coefficients per tesla, before SI and geometry conversion",
                   angles_method="linear combination of Cartesian central field differences")
+    if o.bcp:
+        config["bcp_raw_axes"] = "mu, current, drive1, drive2, B axis"
     (out/"config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--subdir", default="NPHE")
+    p.add_argument("--bcp", action="store_true", help="Also compute and save the spin BCP comparison")
     p.add_argument("--model", default="configured", choices=["configured","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"])
     p.add_argument("--grid", nargs=3, type=int, default=[24,24,1])
     p.add_argument("--mu", nargs="+", type=float, default=[0.], help="Fermi offsets in eV")
