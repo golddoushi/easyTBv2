@@ -115,12 +115,12 @@ def run(model, main_dir, options):
             rows.append(row)
     data=np.concatenate(rows) if rows else np.empty((0,len(columns)))
     np.savetxt(output/'fermi_loops.csv',data,delimiter=',',header=','.join(columns),comments='')
-    np.savez_compressed(output/'fermi_loops.npz',data=data,columns=np.array(columns),fermi_eV=ef,energies=energies,atom_labels=np.array([str(info.get('label',i)) for i,info in enumerate(model.atomicOrbInfoList)]))
+    np.savez_compressed(output/'fermi_loops.npz',data=data,columns=np.array(columns),fermi_eV=ef,energies=energies,reciprocal_lattice=model.reciLattice,atom_labels=np.array([str(info.get('label',i)) for i,info in enumerate(model.atomicOrbInfoList)]))
     summary=dict(parameters=vars(options),fermi_eV=ef,loops=len(loops),points=len(data),
         max_energy_error_eV=float(np.max(abs(data[:,9]))) if len(data) else None,
         convention='Primitive reciprocal parallelogram; boundary-crossing loops are separate segments; ACA moments; zero-based bands. Degenerate-state colors may depend on eigenbasis.')
     (output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
-    plot(data,columns,output,options.component,options.iatoms)
+    plot(data,columns,output,options.component,options.iatoms,model.reciLattice)
     print(json.dumps(summary,indent=2))
     return data,columns
 
@@ -133,11 +133,42 @@ def selected_atom_weights(data, columns, iatoms):
     return data[:,[columns.index(name) for name in names]].sum(axis=1)
 
 
-def plot(data,columns,output,component,iatoms=None):
+def first_bz_polygon(basis):
+    """Wigner-Seitz polygon of the displayed 2D reciprocal lattice."""
+    from scipy.spatial import Voronoi
+    a,b=np.array(basis,dtype=float)
+    if abs(np.linalg.det([a,b]))<1e-12:
+        raise ValueError('Reciprocal plane must have a nonsingular xy projection')
+    # Reduce skew primitive vectors before constructing nearby lattice points.
+    for _ in range(100):
+        if np.dot(b,b)<np.dot(a,a): a,b=b,a
+        n=int(np.rint(np.dot(a,b)/np.dot(a,a)))
+        if n==0: break
+        b=b-n*a
+    sites=np.array([i*a+j*b for i in range(-3,4) for j in range(-3,4)])
+    vor=Voronoi(sites)
+    region=vor.regions[vor.point_region[24]]
+    if -1 in region: raise ValueError('Could not construct bounded first BZ')
+    polygon=vor.vertices[region]
+    return np.vstack([polygon,polygon[0]])
+
+
+def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
+    basis=np.asarray(reciprocal_lattice)[:2,:2].T
+    polygon=first_bz_polygon(basis)
+    if len(data):
+        copies=[]
+        for index,(i,j) in enumerate(((-1,-1),(-1,0),(0,-1),(0,0))):
+            copy=data.copy()
+            copy[:,0]+=index*(np.max(data[:,0])+1)
+            copy[:,2:4]+=[i,j]
+            copy[:,5:7]+=np.array([i,j])@basis
+            copies.append(copy)
+        data=np.concatenate(copies)
     weights=selected_atom_weights(data,columns,iatoms)
     fields=[name for name in (f'muS{component}_muB',f'muL{component}_muB','ACA_LdotS_hbar2') if name in columns]
     fields=fields or [None]
@@ -165,6 +196,12 @@ def plot(data,columns,output,component,iatoms=None):
             ax.add_collection(collection); ax.autoscale()
         else: 
             ax.text(.5,.5,'No Fermi contours on this mesh',ha='center',transform=ax.transAxes)
+        ax.plot(polygon[:,0],polygon[:,1],'k--',lw=1,label='First BZ')
+        ax.plot(0,0,'k+',ms=6)
+        ax.annotate(r'$\Gamma$',(0,0),xytext=(5,5),textcoords='offset points')
+        extent=np.array([[i,j] for i in (-1,1) for j in (-1,1)])@basis
+        lim=np.max(abs(np.vstack([extent,polygon])),axis=0)*1.04
+        ax.set_xlim(-lim[0],lim[0]); ax.set_ylim(-lim[1],lim[1])
         ax.set(title=field or 'Fermi contours',xlabel='kx (1/Angstrom)',ylabel='ky (1/Angstrom)',aspect='equal')
     suffix='' if iatoms is None else '_atoms_'+'_'.join(map(str,sorted(set(iatoms))))
     if iatoms is not None: fig.suptitle('Opacity = selected atom weight (clipped to [0,1]); atoms '+str(sorted(set(iatoms))))
@@ -200,7 +237,7 @@ def main(argv=None):
             _,main_dir=setModel()
             output=Path(main_dir)/options.subdir
         with np.load(output/'fermi_loops.npz') as stored:
-            plot(stored['data'],stored['columns'].tolist(),output,options.component,options.iatoms)
+            plot(stored['data'],stored['columns'].tolist(),output,options.component,options.iatoms,stored['reciprocal_lattice'])
         return
     if options.iatoms is not None and not options.atom_weights:
         p.error('Use --atom-weights when computing, or --plot-only to select saved atoms')
