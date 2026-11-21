@@ -684,7 +684,7 @@ def solveBPVE_LG_Inject(param):
             "iq":param["iq"]}
 
 def solveBPVE_LG_DM(param):
-    calc=BulkPhotovoltaicEffect_LG_DM(model=param['model'],kgrid=param['FFT grid'],kOffset=param['kOffset'],
+    calc=BulkPhotovoltaicEffect_LG_DM(driveShells=param.get("drive shells"),model=param['model'],kgrid=param['FFT grid'],kOffset=param['kOffset'],
                                    eta=param.get('eta', 0.06582), kBT=param.get('kBT', 0.026),
                                    **{key: param[key] for key in ("collisionSpecification", "preparedCollision", "epcModel", "electronic", "states") if key in param},
                                    degen=param.get('degen', 1e-6), skip_low=False,

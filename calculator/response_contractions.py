@@ -29,7 +29,7 @@ def _sum_density_matrix_channels(channels):
     return total
 
 
-def solve_bpve_lg(inputs: ResponseInputs, *, collision,
+def solve_bpve_lg(inputs: ResponseInputs, *, collision, drive_projector=None,
     responseOmegaIndexList=(), responseFermiIndexList=None, fullCovariantDerivative=False, finiteTemperatureOccupations=False, velocityProjectionList=()):
     result = SecondOrderResponseResult()
     inputs.electronic.require('velocity_K', 'r_K')
@@ -58,7 +58,7 @@ def solve_bpve_lg(inputs: ResponseInputs, *, collision,
 
     kernel = LengthGaugeSecondOrderDMKernel(
         inputs, fullCovariantDerivative, finiteTemperatureOccupations,
-        collision=collision
+        collision=collision, drive_projector=drive_projector
     )
     result.kernel = kernel
     result.channel_descriptions = dict(kernel.channel_descriptions)

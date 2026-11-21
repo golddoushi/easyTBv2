@@ -1,4 +1,4 @@
-"""Quasistatic spin-Zeeman NPHE. Angles are measured from the x-directed drive.
+"""Quasistatic spin and atomic orbital Zeeman NPHE. Angles are measured from the x-directed drive.
 Example: python inputSpinNPHE.py --model BN_fm_soc --grid 24 24 1 --mu 0 .2
 """
 import os
@@ -29,13 +29,16 @@ def bcp_worker(params):
 
 
 def run(model, main_dir, o):
-    if model.ispin != 2:
+    if o.moment != "orbital" and model.ispin != 2:
         raise ValueError("The Zeeman operator requires a spin-paired basis")
+    if o.moment != "spin" and model.overlap:
+        raise ValueError("ACA orbital Zeeman coupling requires an orthonormal orbital basis")
+    bcp_mode = {"spin": "spin", "orbital": "orbital_aca", "total": "total_aca"}[o.moment]
     mu = model.fermi + np.asarray(o.mu)
     args = {"fermi": mu, "omega": [0.], "eta": o.eta, "kBT": o.kbt,
             "collisionSpecification": CollisionSpecification("crta", constantLinewidth=o.eta),
             "full covariant derivative": True, "projected shells for applying current": [],
-            "mag type": "spin", "gS": o.g}
+            "mag type": bcp_mode, "gS": o.g}
     def average(system, worker):
         job = BZGridTask(system, worker, args, tuple(o.grid), BZSymm=False,
                          ncores=o.workers, parallelBackend="thread" if sys.platform=="win32" else "process",
@@ -43,17 +46,27 @@ def run(model, main_dir, o):
         return np.mean(job.results, axis=0)
 
     shells = [(i, range(len(atom["orbital index"]))) for i, atom in enumerate(model.atomicOrbInfoList)]
+    atoms = o.iatoms_drive
+    if atoms is not None:
+        if any(i < 0 or i >= len(shells) for i in atoms):
+            raise ValueError(f"--iatoms-drive expects atom indices from 0 to {len(shells)-1}")
+        if len(set(atoms)) < len(shells):
+            if o.bcp:
+                raise ValueError("BCP only supports a uniform drive. Omit --bcp for a localized drive.")
+            args["drive shells"] = [shells[i] for i in sorted(set(atoms))]
     fields = []
     for axis in np.eye(3)[:2]:
+        # Electron moment is -mu_B (g sigma/2 + L/hbar).
+        coupling = np.zeros_like(model.ham_R[0])
+        if o.moment in ("total", "spin"):
+            coupling += (o.g / 2) * np.tensordot(axis, model.spin, axes=1)
+        if o.moment in ("total", "orbital"):
+            coupling += np.tensordot(axis, model.orbital, axes=1)
         pair = []
         for sign in (1, -1):
             perturbed = copy.deepcopy(model)
-            vector = sign * o.g * MU_B * o.field * axis / 2
-            perturbed.addExchangeSplitting(shells, vector)
-            delta = perturbed.ham_R - model.ham_R
-            expected = np.tensordot(vector, model.spin, axes=1)
-            if not np.allclose(delta[model.iRvecIndex[(0,0,0)]], expected, rtol=1e-9, atol=1e-12):
-                raise ValueError("Onsite Zeeman splitting differs from the BCP spin operator")
+            perturbed.ham_R[model.iRvecIndex[(0,0,0)]] += sign * MU_B * o.field * coupling
+            perturbed._refreshHamiltonianDerivedMatrices()
             pair.append(average(perturbed, lg_worker))
         fields.append(pair)
     raw = np.asarray(fields)
@@ -91,8 +104,15 @@ def run(model, main_dir, o):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    moment = p.add_mutually_exclusive_group()
+    moment.add_argument("--spin", dest="moment", action="store_const", const="spin", help="Spin Zeeman coupling only")
+    moment.add_argument("--orbital", dest="moment", action="store_const", const="orbital", help="ACA orbital coupling only")
+    p.set_defaults(moment="total")
+    p.epilog = "Default magnetic coupling: spin plus ACA orbital, with orbital g factor 1."
+    p.add_argument("--iatoms-drive", nargs="+", type=int, metavar="ATOM",
+                   help="Restrict both LG drive sources to the block spanned by these zero-based atoms (default: all)")
     p.add_argument("--subdir", default="NPHE")
-    p.add_argument("--bcp", action="store_true", help="Also compute and save the spin BCP comparison")
+    p.add_argument("--bcp", action="store_true", help="Also compute and save the matching BCP comparison")
     p.add_argument("--model", default="configured", choices=["configured","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"])
     p.add_argument("--grid", nargs=3, type=int, default=[24,24,1])
     p.add_argument("--mu", nargs="+", type=float, default=[0.], help="Fermi offsets in eV")

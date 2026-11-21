@@ -1464,23 +1464,29 @@ class BerryConnectionPolarizabilityMagSusceptibility(BerryConnectionPolarizabili
 
         ``mag_type`` selects ``"spin"``, modern local-circulation
         ``"orbital"``, or their ``"total"``. Magnetic moments are represented
-        in mu_B, so Lambda_K is in mu_B*angstrom^2/eV^2. Degenerate
+        in mu_B. "orbital_aca" and "total_aca" use the onsite atomic
+        orbital moment instead of Bloch self-rotation. Lambda_K is in mu_B*angstrom^2/eV^2. Degenerate
         intermediate states selected by ``degen`` are omitted.
         '''
-        validMagTypes = ("total", "spin", "orbital")
+        validMagTypes = ("total", "spin", "orbital", "orbital_aca", "total_aca")
         if mag_type not in validMagTypes:
             raise ValueError(
                 f"mag_type must be one of {validMagTypes}, got {mag_type!r}"
             )
 
-        super().__init__(gS=gS,_computeSpin=mag_type in ("total", "spin"),_computeOrbitalBlochSelfRotate=mag_type in ("total", "orbital"),**kwarg,)
+        super().__init__(gS=gS,_computeSpin=mag_type in ("total", "spin", "total_aca"),_computeOrbitalBlochSelfRotate=mag_type in ("total", "orbital"),**kwarg,)
         nbands = self.energies.shape[-1]
 
         self.magneticMoment_K = np.zeros(self.kgrid + (3, nbands, nbands), dtype=complex)
-        if mag_type in ("total", "spin"):
+        if mag_type in ("total", "spin", "total_aca"):
             self.magneticMoment_K += self.spin_K
         if mag_type in ("total", "orbital"):
             self.magneticMoment_K += self.orbital_K
+        if mag_type in ("orbital_aca", "total_aca"):
+            if self.model.overlap:
+                raise ValueError("ACA BCP coupling requires an orthonormal orbital basis")
+            u = self.vectors[..., None, :, :]
+            self.magneticMoment_K -= u.conj().swapaxes(-2, -1) @ self.model.orbital @ u
         self.mag_type = mag_type
 
         nondegenerate = np.abs(self.deltaE) > self.degen
@@ -1918,7 +1924,7 @@ class BulkPhotovoltaicEffect_LG_Injection(Dipole):
 
 class BulkPhotovoltaicEffect_LG_DM(DensityMatrixResponse):
     def __init__(self, velocityProjectionList=[], responseOmegaIndexList=[], responseFermiIndexList=None,
-                 finiteTemperatureOccupations=False, fullCovariantDerivative=False, **kwarg) -> None:
+                 finiteTemperatureOccupations=False, fullCovariantDerivative=False, driveShells=None, **kwarg) -> None:
         '''
         Calculates the length-gauge BPVE using the frequency-domain Liouville
         density-matrix equation with an analytic covariant derivative.
@@ -1936,7 +1942,13 @@ class BulkPhotovoltaicEffect_LG_DM(DensityMatrixResponse):
         kwarg.pop("highOrderVelocity", None)
         super().__init__(electronic_stages=(Dipole,), velocityProjectionList=velocityProjectionList, highOrderVelocity=True, **kwarg)
         self.fullCovariantDerivative = bool(fullCovariantDerivative)
-        result = solve_bpve_lg(self.inputs, collision=self.collision,
+        drive_projector = None
+        if driveShells is not None:
+            if self.model.overlap:
+                raise ValueError("Localized BPVE drives require an orthonormal orbital basis")
+            local = projectionOperator(driveShells, self.model.atomicOrbInfoList, self.model.norbs)
+            drive_projector = self.inputs.projectorInEigenBasis(local)
+        result = solve_bpve_lg(self.inputs, collision=self.collision, drive_projector=drive_projector,
             responseOmegaIndexList=responseOmegaIndexList, responseFermiIndexList=responseFermiIndexList, fullCovariantDerivative=fullCovariantDerivative, finiteTemperatureOccupations=finiteTemperatureOccupations, velocityProjectionList=velocityProjectionList)
         publish_second_order(self, result, "sigma_LG_DM")
 

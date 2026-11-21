@@ -649,6 +649,17 @@ class DividedDifferenceLGFermiState(_SecondOrderDMFermiState):
                     if a != b:
                         self.d2f[..., b, a, :, :] += term
 
+        p = kernel.drive_projector
+        if p is not None:
+            # Local LG drive acts as X -> P (D_a X) P at each interaction.
+            # P is constant in the Wannier basis, so D_b P = -i[A_b, P].
+            for b in range(3):
+                dp = -1j*commutator(inputs.electronic.connection_K[..., b, :, :], p)
+                for a in range(3):
+                    df = self.df[..., a, :, :]
+                    d2f = self.d2f[..., a, b, :, :]
+                    self.d2f[..., a, b, :, :] = dp @ df @ p + p @ d2f @ p + p @ df @ dp
+            self.df = p[..., None, :, :] @ self.df @ p[..., None, :, :]
         self.df_i = self.df * kernel.intra_mask[..., None, :, :]
         self.d2f_i = np.empty_like(self.d2f)
         # Derivative of a spectral-block projection. These inverse gaps affect
@@ -696,6 +707,10 @@ class DividedDifferenceLGFrequencyState(_SecondOrderDMFrequencyState):
             source_i += state.collision.solve(
                 -state.d2f_i[..., drive, derivative, :, :] + 1j*commutator(v,self.rho1_i[(drive,sign)]),
                 kernel.deltaE_mn,sign*self.omega)
+        if kernel.drive_projector is not None:
+            p = kernel.drive_projector
+            source = p @ source @ p
+            source_i = p @ source_i @ p
         total = state.collision.solve(source,kernel.deltaE_mn)
         from_i = state.collision.solve(source_i,kernel.deltaE_mn)
         from_e = total - from_i
@@ -719,7 +734,11 @@ class LengthGaugeSecondOrderDMKernel(_SecondOrderDMKernel):
 
     state_class = LengthGaugeFermiState
 
-    def __init__(self, inputs, full_covariant_derivative=False, finite_temperature_occupations=False, *, collision):
+    def __init__(self, inputs, full_covariant_derivative=False, finite_temperature_occupations=False, *, collision, drive_projector=None):
+        self.drive_projector = drive_projector
+        if drive_projector is not None and (not full_covariant_derivative or collision.specification.mode != "crta"
+                or collision.specification.secondOrderLinewidthDerivative == "covariant"):
+            raise ValueError("Localized LG drives require full covariant derivative and constant relaxation")
         super().__init__(inputs, full_covariant_derivative, finite_temperature_occupations, collision=collision)
         if self.full_covariant_derivative:
             sectors = {"I": "within-block", "E": "between-block"}
