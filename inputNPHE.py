@@ -105,6 +105,9 @@ def run(model, main_dir, o):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     moment = p.add_mutually_exclusive_group()
+    p.add_argument("--model", default="configured", 
+                   choices=["configured","rashba-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
+                   help="Chose one of the model. configure is the model defined in modelSetting.py, others are the typical toy-models.")
     moment.add_argument("--spin", dest="moment", action="store_const", const="spin", help="Spin Zeeman coupling only")
     moment.add_argument("--orbital", dest="moment", action="store_const", const="orbital", help="ACA orbital coupling only")
     p.set_defaults(moment="total")
@@ -113,7 +116,6 @@ def main():
                    help="Restrict both LG drive sources to the block spanned by these zero-based atoms (default: all)")
     p.add_argument("--subdir", default="NPHE")
     p.add_argument("--bcp", action="store_true", help="Also compute and save the matching BCP comparison")
-    p.add_argument("--model", default="configured", choices=["configured","rashba-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"])
     p.add_argument("--grid", nargs=3, type=int, default=[24,24,1])
     p.add_argument("--mu", nargs="+", type=float, default=[0.], help="Fermi offsets in eV")
     p.add_argument("--angles", nargs="+", type=float, default=[0, 90], help="Scan angles (in deg.) between in-plane field and current")
