@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from task import BZLineTask
 from task import solveSurfaceSpectraTask, solveBandStructure
+from modelSetting import setModel, setToymodel
 
 def run_bandstructure(model,mainDir,options):
     out=Path(mainDir,options.subdir)
@@ -51,6 +52,9 @@ def run_bandstructure(model,mainDir,options):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--model", default="configured", 
+                    choices=["configured","rashba-prb108", "radial-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
+                    help="Chose one of the model. configure is the model defined in modelSetting.py, others are the typical toy-models.")
     p.add_argument('--subdir',default='bandstructure')
     p.add_argument('--spin',action='store_true',help='compute <S> for each state')
     p.add_argument('--orbital',action='store_true',help='compute <L> for each state')
@@ -58,8 +62,7 @@ def main():
     p.add_argument('--workers',type=int,default=8)
     options=p.parse_args()
 
-    from modelSetting import setModel
-    model, mainDir = setModel()
+    model, mainDir = setModel() if options.model=="configured" else setToymodel(options.model)
     run_bandstructure(model,mainDir,options)
 
 if __name__=='__main__':
