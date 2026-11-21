@@ -139,11 +139,11 @@ def setModel():
 
     return model, mainDir
 
-def setNPHEFixture(name):
+def setToymodel(name):
     """Spin-paired TB fixtures. The toy energy reference is zero eV."""
     if name in ("BN_afm_soc", "BN_fm_soc", "BN_fm_rashiba"):
         directory, seed = "./mcalc/BN", name
-    elif name in ("2D-random-spin-ife", "2D-rashba-ife"):
+    elif name in ("2D-random-spin-ife", "2D-rashba-ife", "rashba-prb108"):
         directory, seed = "./mcalc/" + name, "wannier90"
     else:
         raise ValueError(f"Unknown spin NPHE fixture {name}")

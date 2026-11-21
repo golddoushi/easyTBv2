@@ -10,6 +10,7 @@ import numpy as np
 from contourpy import contour_generator
 from threadpoolctl import threadpool_limits
 from calculator.Path import EnergyOnPath, SpinExpectationOnPath, OrbitalExpectationOnPath, SpinOrbitalExpectationOnPath
+from modelSetting import setModel, setToymodel
 
 def extractPeriodicContours(energy2D:np.ndarray, level:float):
     '''
@@ -120,7 +121,7 @@ def run(model, main_dir, options):
         max_energy_error_eV=float(np.max(abs(data[:,9]))) if len(data) else None,
         convention='Primitive reciprocal parallelogram; boundary-crossing loops are separate segments; ACA moments; zero-based bands. Degenerate-state colors may depend on eigenbasis.')
     (output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
-    plot(data,columns,output,options.component,options.iatoms,model.reciLattice)
+    plot(data,columns,output,options.component,options.iatoms,model.reciLattice,options.arrows,options.arrow_step,options.arrow_scale)
     print(json.dumps(summary,indent=2))
     return data,columns
 
@@ -153,7 +154,7 @@ def first_bz_polygon(basis):
     return np.vstack([polygon,polygon[0]])
 
 
-def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None):
+def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None,arrows=False,arrow_step=8,arrow_scale=1.):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -170,9 +171,21 @@ def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None):
             copies.append(copy)
         data=np.concatenate(copies)
     weights=selected_atom_weights(data,columns,iatoms)
-    fields=[name for name in (f'muS{component}_muB',f'muL{component}_muB','ACA_LdotS_hbar2') if name in columns]
+    components='xyz' if component=='all' else component
+    fields=[name for name in ([f'muS{c}_muB' for c in components]
+                             +[f'muL{c}_muB' for c in components]
+                             +['ACA_LdotS_hbar2']) if name in columns]
+    # Shared scale within each vector makes component magnitudes comparable.
+    limits={}
+    for prefix in ('muS','muL'):
+        names=[name for name in fields if name.startswith(prefix)]
+        if names and len(data):
+            limit=max(float(np.max(abs(data[:,[columns.index(name) for name in names]]))),1e-12)
+            limits.update({name:limit for name in names})
     fields=fields or [None]
-    fig,axes=plt.subplots(1,len(fields),figsize=(5*len(fields),5),squeeze=False,constrained_layout=True)
+    ncols=min(3,len(fields)); nrows=(len(fields)+ncols-1)//ncols
+    fig,axes=plt.subplots(nrows,ncols,figsize=(5*ncols,4.5*nrows),squeeze=False,constrained_layout=True)
+    for ax in list(axes.flat)[len(fields):]: ax.set_visible(False)
     for ax,field in zip(axes.flat,fields):
         if len(data):
             segments=[]; colors=[]; alphas=[]
@@ -187,7 +200,7 @@ def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None):
                     colors.extend((value[:-1]+value[1:])/2)
             collection=LineCollection(segments,cmap='coolwarm',linewidth=1.8)
             if field:
-                limit=max(np.max(abs(np.asarray(colors))),1e-12)
+                limit=limits.get(field,max(np.max(abs(np.asarray(colors))),1e-12))
                 collection.set_array(np.asarray(colors)); collection.set_clim(-limit,limit)
                 fig.colorbar(collection,ax=ax,label=field)
             else: 
@@ -196,6 +209,28 @@ def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None):
             ax.add_collection(collection); ax.autoscale()
         else: 
             ax.text(.5,.5,'No Fermi contours on this mesh',ha='center',transform=ax.transAxes)
+        if arrows and field and field.startswith(('muS','muL')) and len(data):
+            prefix=field[:3]
+            color_component=field[3]
+            # Cyclic component order: z -> (x,y), x -> (y,z), y -> (z,x).
+            pair={'x':('y','z'),'y':('z','x'),'z':('x','y')}[color_component]
+            names=[f'{prefix}{c}_muB' for c in pair]
+            if not all(name in columns for name in names):
+                raise ValueError('Arrow components are absent from the saved data')
+            chosen=np.concatenate([np.flatnonzero(data[:,0]==index)[::arrow_step]
+                                   for index in np.unique(data[:,0])])
+            vectors=data[chosen][:,[columns.index(name) for name in names]]
+            magnitude=np.linalg.norm(data[:,[columns.index(name) for name in names]],axis=1).max()
+            if magnitude>1e-12:
+                length=.09*min(np.linalg.norm(basis,axis=1))*arrow_scale
+                rgba=np.zeros((len(chosen),4)); rgba[:,:3]=.12
+                rgba[:,3]=np.clip(weights[chosen],0,1)
+                q=ax.quiver(data[chosen,5],data[chosen,6],vectors[:,0],vectors[:,1],
+                            color=rgba,angles='xy',scale_units='xy',scale=magnitude/length,
+                            pivot='mid',width=.004,zorder=4)
+                ax.quiverkey(q,.77,1.04,magnitude,f'{magnitude:.3g} mu_B',coordinates='axes')
+            ax.text(.02,.02,f'Arrows: ({pair[0]}, {pair[1]}) components',
+                    transform=ax.transAxes,fontsize=8)
         ax.plot(polygon[:,0],polygon[:,1],'k--',lw=1,label='First BZ')
         ax.plot(0,0,'k+',ms=6)
         ax.annotate(r'$\Gamma$',(0,0),xytext=(5,5),textcoords='offset points')
@@ -211,6 +246,9 @@ def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--model", default="configured", 
+                   choices=["configured","rashba-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
+                   help="Chose one of the model. configure is the model defined in modelSetting.py, others are the typical toy-models.")
     p.add_argument('--subdir',default='fermi_loops',help='the sub-directory to store the data')
     for flag in ('spin','orbital','soc'): 
         p.add_argument('--'+flag,action='store_true')
@@ -223,8 +261,13 @@ def main(argv=None):
     p.add_argument('--mu',type=float,default=0.,help='Energy offset from model.fermi, eV')
     p.add_argument('--kz',type=float,default=0.,help='Fixed reduced k3 coordinate')
     p.add_argument('--bands',type=int,nargs='+',help='Optional zero-based band indices')
-    p.add_argument('--component',choices=['x','y','z'],default='z',help='Vector component to color; all components are saved')
+    p.add_argument('--arrows',action='store_true',help='Overlay the other two vector components as arrows')
+    p.add_argument('--arrow-step',type=int,default=8,help='Draw every Nth point of each contour (default: 8)')
+    p.add_argument('--arrow-scale',type=float,default=1.,help='Positive multiplier for arrow lengths')
+    p.add_argument('--component',choices=['all','x','y','z'],default='all',help='Plot all vector components (default), or select one; all components are saved')
     options=p.parse_args(argv)
+    if options.arrow_step<1 or not np.isfinite(options.arrow_scale) or options.arrow_scale<=0:
+        p.error("Arrow step and scale must be positive")
     if len(options.grid) not in (2,3) or min(options.grid[:2])<3 or (len(options.grid)==3 and options.grid[2]!=1): 
         p.error('Use --grid Nx Ny [1], with Nx,Ny>=3')
     
@@ -233,16 +276,14 @@ def main(argv=None):
         if options.data_dir:
             output=Path(options.data_dir)
         else:
-            from modelSetting import setModel
-            _,main_dir=setModel()
+            model, main_dir = setModel() if options.model=="configured" else setToymodel(options.model)
             output=Path(main_dir)/options.subdir
         with np.load(output/'fermi_loops.npz') as stored:
-            plot(stored['data'],stored['columns'].tolist(),output,options.component,options.iatoms,stored['reciprocal_lattice'])
+            plot(stored['data'],stored['columns'].tolist(),output,options.component,options.iatoms,stored['reciprocal_lattice'],options.arrows,options.arrow_step,options.arrow_scale)
         return
     if options.iatoms is not None and not options.atom_weights:
         p.error('Use --atom-weights when computing, or --plot-only to select saved atoms')
-    from modelSetting import setModel
-    model,main_dir=setModel()
+    model, main_dir = setModel() if options.model=="configured" else setToymodel(options.model)
     if options.iatoms is not None and max(options.iatoms)>=len(model.atomicOrbInfoList): p.error('Atom index out of range')
     run(model,main_dir,options)
 
