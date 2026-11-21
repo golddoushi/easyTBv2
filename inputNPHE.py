@@ -106,7 +106,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     moment = p.add_mutually_exclusive_group()
     p.add_argument("--model", default="configured", 
-                   choices=["configured","rashba-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
+                   choices=["configured","rashba-prb108", "radial-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
                    help="Chose one of the model. configure is the model defined in modelSetting.py, others are the typical toy-models.")
     moment.add_argument("--spin", dest="moment", action="store_const", const="spin", help="Spin Zeeman coupling only")
     moment.add_argument("--orbital", dest="moment", action="store_const", const="orbital", help="ACA orbital coupling only")

@@ -247,7 +247,7 @@ def plot(data,columns,output,component,iatoms=None,reciprocal_lattice=None,arrow
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model", default="configured", 
-                   choices=["configured","rashba-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
+                   choices=["configured","rashba-prb108","radial-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
                    help="Chose one of the model. configure is the model defined in modelSetting.py, others are the typical toy-models.")
     p.add_argument('--subdir',default='fermi_loops',help='the sub-directory to store the data')
     for flag in ('spin','orbital','soc'): 
