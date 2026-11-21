@@ -15,7 +15,7 @@ import numpy as np
 from scipy.constants import physical_constants
 from calculator import CollisionSpecification
 from task import BZGridTask, solveBPVE_LG_DM, solveINPHE_BCP
-from modelSetting import setModel, setNPHEFixture
+from modelSetting import setModel, setToymodel
 
 MU_B = physical_constants["Bohr magneton in eV/T"][0]
 
@@ -113,7 +113,7 @@ def main():
                    help="Restrict both LG drive sources to the block spanned by these zero-based atoms (default: all)")
     p.add_argument("--subdir", default="NPHE")
     p.add_argument("--bcp", action="store_true", help="Also compute and save the matching BCP comparison")
-    p.add_argument("--model", default="configured", choices=["configured","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"])
+    p.add_argument("--model", default="configured", choices=["configured","rashba-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"])
     p.add_argument("--grid", nargs=3, type=int, default=[24,24,1])
     p.add_argument("--mu", nargs="+", type=float, default=[0.], help="Fermi offsets in eV")
     p.add_argument("--angles", nargs="+", type=float, default=[0, 90], help="Scan angles (in deg.) between in-plane field and current")
@@ -122,9 +122,9 @@ def main():
     p.add_argument("--eta", type=float, default=.06582)
     p.add_argument("--kbt", type=float, default=.026)
     p.add_argument("--workers", type=int, default=8)
-    o = p.parse_args()
-    model, main_dir = setModel() if o.model=="configured" else setNPHEFixture(o.model)
-    run(model, main_dir, o)
+    options = p.parse_args()
+    model, main_dir = setModel() if options.model=="configured" else setToymodel(options.model)
+    run(model, main_dir, options)
 
 
 if __name__ == "__main__":
