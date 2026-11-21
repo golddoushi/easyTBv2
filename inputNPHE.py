@@ -18,87 +18,97 @@ from task import BZGridTask, solveBPVE_LG_DM, solveINPHE_BCP
 from modelSetting import setModel, setToymodel
 
 MU_B = physical_constants["Bohr magneton in eV/T"][0]
+LG_CHANNELS = ("II", "IE", "EI", "EE")
 
 
 def lg_worker(params):
-    return solveBPVE_LG_DM(params)["sigma"][:, 0]
+    result = solveBPVE_LG_DM(params)
+    responses = [result["sigma"][:, 0]]
+    if params.get("channel_resolved", False):
+        responses.extend(result["sigma channels"][name][:, 0] for name in LG_CHANNELS)
+    return np.stack(responses)
 
 
 def bcp_worker(params):
     return solveINPHE_BCP(params)["sigma"]
 
 
-def run(model, main_dir, o):
-    if o.moment != "orbital" and model.ispin != 2:
+def run(model, main_dir, options):
+    if options.moment != "orbital" and model.ispin != 2:
         raise ValueError("The Zeeman operator requires a spin-paired basis")
-    if o.moment != "spin" and model.overlap:
+    if options.moment != "spin" and model.overlap:
         raise ValueError("ACA orbital Zeeman coupling requires an orthonormal orbital basis")
-    bcp_mode = {"spin": "spin", "orbital": "orbital_aca", "total": "total_aca"}[o.moment]
-    mu = model.fermi + np.asarray(o.mu)
-    args = {"fermi": mu, "omega": [0.], "eta": o.eta, "kBT": o.kbt,
-            "collisionSpecification": CollisionSpecification("crta", constantLinewidth=o.eta),
+    bcp_mode = {"spin": "spin", "orbital": "orbital_aca", "total": "total_aca"}[options.moment]
+    mu = model.fermi + np.asarray(options.mu)
+    args = {"fermi": mu, "omega": [0.], "eta": options.eta, "kBT": options.kbt,
+            "collisionSpecification": CollisionSpecification("crta", constantLinewidth=options.eta),
             "full covariant derivative": True, "projected shells for applying current": [],
-            "mag type": bcp_mode, "gS": o.g}
+            "mag type": bcp_mode, "gS": options.g, "channel_resolved": options.channel_resolved}
     def average(system, worker):
-        job = BZGridTask(system, worker, args, tuple(o.grid), BZSymm=False,
-                         ncores=o.workers, parallelBackend="thread" if sys.platform=="win32" else "process",
+        job = BZGridTask(system, worker, args, tuple(options.grid), BZSymm=False,
+                         ncores=options.workers, parallelBackend="thread" if sys.platform=="win32" else "process",
                          workerThreads=1)
         return np.mean(job.results, axis=0)
 
     shells = [(i, range(len(atom["orbital index"]))) for i, atom in enumerate(model.atomicOrbInfoList)]
-    atoms = o.iatoms_drive
+    atoms = options.iatoms_drive
     if atoms is not None:
         if any(i < 0 or i >= len(shells) for i in atoms):
             raise ValueError(f"--iatoms-drive expects atom indices from 0 to {len(shells)-1}")
         if len(set(atoms)) < len(shells):
-            if o.bcp:
+            if options.bcp:
                 raise ValueError("BCP only supports a uniform drive. Omit --bcp for a localized drive.")
             args["drive shells"] = [shells[i] for i in sorted(set(atoms))]
     fields = []
     for axis in np.eye(3)[:2]:
         # Electron moment is -mu_B (g sigma/2 + L/hbar).
         coupling = np.zeros_like(model.ham_R[0])
-        if o.moment in ("total", "spin"):
-            coupling += (o.g / 2) * np.tensordot(axis, model.spin, axes=1)
-        if o.moment in ("total", "orbital"):
+        if options.moment in ("total", "spin"):
+            coupling += (options.g / 2) * np.tensordot(axis, model.spin, axes=1)
+        if options.moment in ("total", "orbital"):
             coupling += np.tensordot(axis, model.orbital, axes=1)
         pair = []
         for sign in (1, -1):
             perturbed = copy.deepcopy(model)
-            perturbed.ham_R[model.iRvecIndex[(0,0,0)]] += sign * MU_B * o.field * coupling
+            perturbed.ham_R[model.iRvecIndex[(0,0,0)]] += sign * MU_B * options.field * coupling
             perturbed._refreshHamiltonianDerivedMatrices()
             pair.append(average(perturbed, lg_worker))
         fields.append(pair)
     raw = np.asarray(fields)
     # Both optical drive orderings contribute equally at zero frequency for xx.
-    static = (raw[:,0] - raw[:,1]) / (4 * o.field)
-    out = Path(main_dir, o.subdir)
+    static = (raw[:,0] - raw[:,1]) / (4 * options.field)
+    out = Path(main_dir, options.subdir)
     out.mkdir(parents=True, exist_ok=True)
-    angles = np.asarray(o.angles)
+    angles = np.asarray(options.angles)
     directions = np.stack((np.cos(np.deg2rad(angles)), np.sin(np.deg2rad(angles))))
-    lg_angle = np.einsum("da,dfi->afi", directions, static[:,:,0,0,:].real)
-    values = lg_angle[:,:,:2]
+    # Project total and channels identically; axes are angle, mu, response, current.
+    lg_angle = np.einsum("da,drfi->afri", directions, static[:,:,:,0,0,:2].real)
+    values = lg_angle[:,:,0,:]
     header = "angle_deg,mu_eV,lg_x_per_T,lg_y_per_T"
-    tensors = dict(mu_eV=mu, lg_raw=raw)
-    if o.bcp:
+    tensors = dict(mu_eV=mu, lg_raw=raw[:,:,0])
+    if options.bcp:
         bcp = average(model, bcp_worker)
         bcp_angle = MU_B*np.einsum("da,fid->afi", directions, bcp[:,:2,0,0,:2])
         values = np.concatenate((values, bcp_angle), axis=-1)
         header += ",bcp_x_per_T,bcp_y_per_T"
         tensors["bcp_raw"] = bcp
+    if options.channel_resolved:
+        for index, name in enumerate(LG_CHANNELS, start=1):
+            values = np.concatenate((values, lg_angle[:,:,index,:]), axis=-1)
+            header += f",lg_{name}_x_per_T,lg_{name}_y_per_T"
     rows = [(a, energy, *values[i,j])
             for i,a in enumerate(angles) for j,energy in enumerate(mu)]
     np.savetxt(out/"angular.csv", rows, delimiter=",", comments="",
                header=header)
     np.savez_compressed(out/"tensors.npz", **tensors)
     min_fft = np.where(np.asarray(model.mp_grid) > 1, np.asarray(model.mp_grid)+1, 1)
-    config = dict(vars(o), actual_grid=np.maximum(o.grid, min_fft).tolist(),
+    config = dict(vars(options), actual_grid=np.maximum(options.grid, min_fft).tolist(),
                   model_directory=str(Path(main_dir).resolve()),
                   reference_eV=model.fermi, mu_B_eV_per_T=MU_B,
                   lg_raw_axes="B axis (x,y), sign (+,-), mu, drive1, drive2, current",
                   angular_units="native BZ-averaged coefficients per tesla, before SI and geometry conversion",
                   angles_method="linear combination of Cartesian central field differences")
-    if o.bcp:
+    if options.bcp:
         config["bcp_raw_axes"] = "mu, current, drive1, drive2, B axis"
     (out/"config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
@@ -116,6 +126,8 @@ def main():
                    help="Restrict both LG drive sources to the block spanned by these zero-based atoms (default: all)")
     p.add_argument("--subdir", default="NPHE")
     p.add_argument("--bcp", action="store_true", help="Also compute and save the matching BCP comparison")
+    p.add_argument("--channel-resolved", "--channels", action="store_true",
+                   help="Append II, IE, EI and EE x/y coefficients to angular.csv")
     p.add_argument("--grid", nargs=3, type=int, default=[24,24,1])
     p.add_argument("--mu", nargs="+", type=float, default=[0.], help="Fermi offsets in eV")
     p.add_argument("--angles", nargs="+", type=float, default=[0, 90], help="Scan angles (in deg.) between in-plane field and current")
