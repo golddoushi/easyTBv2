@@ -5,34 +5,59 @@ for name in ('OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','OMP_NUM_THREADS'):
 import argparse
 import json
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
+import multiprocessing as mp
+import sys
+from functools import partial
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import numpy as np
 from calculator.Fermi_surf import NPHE_tensor, extractPeriodicContours
 from threadpoolctl import threadpool_limits
 from calculator.Path import EnergyOnPath, SpinExpectationOnPath, OrbitalExpectationOnPath, SpinOrbitalExpectationOnPath
 from modelSetting import setModel, setToymodel
 
+def _init_fork_evaluator(compute):
+    global _fork_evaluator
+    _fork_evaluator = compute
+
+
+def _evaluate_in_child(chunk):
+    return _fork_evaluator(chunk)
+
+
+def _evaluate_chunk(chunk, *, model, cls, spin, orbital, soc, atom_weights):
+    calc=cls(model=model,kpath=chunk,syncModelVerbose=False)
+    result={'energy':calc.energies}
+    for enabled,key,attr in [(spin,'spin','spin_eig'),(orbital,'orbital','orbital_eig'),(soc,'soc','spinOrbital_eig')]:
+        if enabled:
+            result[key]=np.diagonal(getattr(calc,attr),axis1=-2,axis2=-1).real
+    if atom_weights:
+        u=calc.vectors
+        metric_u=calc.O_K_AO @ u if model.overlap else u
+        weights=np.zeros((len(chunk),len(model.atomicOrbInfoList),u.shape[-1]))
+        for atom,info in enumerate(model.atomicOrbInfoList):
+            indices=[orb for shell in info['orbital index'] for orb in shell]
+            weights[:,atom,:]=np.sum(u[:,indices,:].conj()*metric_u[:,indices,:],axis=1).real
+        result['atom_weights']=weights
+    return result
+
+
 def evaluate(model, points, workers, spin=False, orbital=False, soc=False, atom_weights=False):
     cls = (SpinOrbitalExpectationOnPath if soc or (spin and orbital) else
            SpinExpectationOnPath if spin else OrbitalExpectationOnPath if orbital else EnergyOnPath)
     chunks = [x for x in np.array_split(points,min(workers,len(points))) if len(x)]
-    def compute(chunk):
-        calc=cls(model=model,kpath=chunk,syncModelVerbose=False)
-        result={'energy':calc.energies}
-        for enabled,key,attr in [(spin,'spin','spin_eig'),(orbital,'orbital','orbital_eig'),(soc,'soc','spinOrbital_eig')]:
-            if enabled:
-                result[key]=np.diagonal(getattr(calc,attr),axis1=-2,axis2=-1).real
-        if atom_weights:
-            u=calc.vectors
-            metric_u=calc.O_K_AO @ u if model.overlap else u
-            weights=np.zeros((len(chunk),len(model.atomicOrbInfoList),u.shape[-1]))
-            for atom,info in enumerate(model.atomicOrbInfoList):
-                indices=[orb for shell in info['orbital index'] for orb in shell]
-                weights[:,atom,:]=np.sum(u[:,indices,:].conj()*metric_u[:,indices,:],axis=1).real
-            result['atom_weights']=weights
-        return result
-    with threadpool_limits(limits=1), ThreadPoolExecutor(max_workers=workers) as pool:
-        results=list(pool.map(compute,chunks))
+    compute = partial(_evaluate_chunk, model=model, cls=cls, spin=spin, orbital=orbital,
+                      soc=soc, atom_weights=atom_weights)
+    with threadpool_limits(limits=1):
+        if len(chunks) == 1:
+            results = [compute(chunks[0])]
+        elif sys.platform.startswith('linux'):
+            # Fork inherits the model. Only point chunks and results cross the queue.
+            with ProcessPoolExecutor(max_workers=len(chunks), mp_context=mp.get_context('fork'),
+                                     initializer=_init_fork_evaluator, initargs=(compute,)) as pool:
+                results = list(pool.map(_evaluate_in_child, chunks))
+        else:
+            with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+                results = list(pool.map(compute, chunks))
     return {key:np.concatenate([r[key] for r in results]) for key in results[0]}
 
 

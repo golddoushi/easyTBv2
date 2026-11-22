@@ -131,12 +131,13 @@ def NPHE_tensor(model, energies, ef, bands, options, trace=extractPeriodicContou
     if planar and np.linalg.norm(normal[:2]) > 1e-10:
         raise ValueError("Single-slice integration by parts requires both in-plane current axes to lie in the sampled plane")
     normalization = area if planar else abs(np.linalg.det(reciprocal))
-    bonds = model.iRvec @ model.lattice
+    iRvec=np.asarray(model.iRvec)
+    bonds = iRvec @ model.lattice
     h = options.dk
     step = np.linalg.solve(reciprocal, [h, 0., 0.])
 
     def vertices(q, band):
-        phase = np.exp(2j*np.pi*q @ model.iRvec.T)
+        phase = np.exp(2j*np.pi*q @ iRvec.T)
         ham = np.einsum("kr,rij->kij", phase, model.ham_R, optimize=True)
         eig, vec = np.linalg.eigh(ham)
         if np.any(np.diff(eig,axis=1)[:, max(0,band-1):band+1] < 1e-8):
