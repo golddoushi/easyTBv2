@@ -7,49 +7,10 @@ import json
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-from contourpy import contour_generator
+from calculator.Fermi_surf import NPHE_tensor, extractPeriodicContours
 from threadpoolctl import threadpool_limits
 from calculator.Path import EnergyOnPath, SpinExpectationOnPath, OrbitalExpectationOnPath, SpinOrbitalExpectationOnPath
 from modelSetting import setModel, setToymodel
-
-def extractPeriodicContours(energy2D:np.ndarray, level:float):
-    '''
-    Extract ordered constant-energy polylines on a periodic 2D reduced-k
-    grid using marching squares.
-
-    The input grid contains points i/N rather than the duplicated periodic
-    endpoint. The first row and column are appended at reduced coordinate
-    one before contouring, so contours reach the Brillouin-zone boundary
-    without an artificial gap.
-    '''
-    assert energy2D.ndim == 2
-    nk1, nk2 = energy2D.shape
-
-    energyPeriodic = np.empty((nk1+1,nk2+1),dtype=energy2D.dtype)
-    energyPeriodic[:-1,:-1] = energy2D
-    energyPeriodic[-1,:-1] = energy2D[0,:]
-    energyPeriodic[:-1,-1] = energy2D[:,0]
-    energyPeriodic[-1,-1] = energy2D[0,0]
-
-    k1Reduced = np.arange(nk1+1,dtype=float)/nk1
-    k2Reduced = np.arange(nk2+1,dtype=float)/nk2
-    generator = contour_generator(
-        x=k1Reduced,
-        y=k2Reduced,
-        z=energyPeriodic.T,
-        line_type="Separate",
-    )
-
-    contours = []
-    for contour in generator.lines(level):
-        if len(contour) < 2:
-            continue
-        keep = np.r_[True,np.any(np.abs(np.diff(contour,axis=0))>1e-14,axis=1)]
-        contour = contour[keep]
-        if len(contour) >= 2:
-            contours.append(contour)
-    return contours
-
 
 def evaluate(model, points, workers, spin=False, orbital=False, soc=False, atom_weights=False):
     cls = (SpinOrbitalExpectationOnPath if soc or (spin and orbital) else
@@ -120,6 +81,18 @@ def run(model, main_dir, options):
     summary=dict(parameters=vars(options),fermi_eV=ef,loops=len(loops),points=len(data),
         max_energy_error_eV=float(np.max(abs(data[:,9]))) if len(data) else None,
         convention='Primitive reciprocal parallelogram; boundary-crossing loops are separate segments; ACA moments; zero-based bands. Degenerate-state colors may depend on eigenbasis.')
+    if options.nphe:
+        nz = options.grid[2] if len(options.grid) == 3 else 1
+        volume = np.empty((nx, ny, nz, energies.shape[-1]))
+        volume[:, :, 0] = energies
+        for iz in range(1, nz):
+            points[:, 2] = options.kz + iz / nz
+            volume[:, :, iz] = evaluate(model, points, options.workers)['energy'].reshape(energies.shape)
+        tensor = NPHE_tensor(model, volume, ef, selected, options)
+        rows = [[angle, ef, *tensor[:, d]] for d, angle in enumerate((0, 90))]
+        np.savetxt(output/'nphe_tau2.csv', rows, delimiter=',', comments='',
+                   header='angle_deg,mu_eV,lg_II_x_per_T,lg_II_y_per_T')
+        summary['nphe_convention'] = 'j_a = E_x^2 sum_d K_ad B_d; normalized mesh average (single slice for Nz=1), BPVE native units'
     (output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
     plot(data,columns,output,options.component,options.iatoms,model.reciLattice,options.arrows,options.arrow_step,options.arrow_scale)
     print(json.dumps(summary,indent=2))
@@ -257,7 +230,7 @@ def main(argv=None):
     p.add_argument('--plot-only',action='store_true',help='Read saved loop data; do not compute eigenstates')
     p.add_argument('--data-dir',help='Saved output directory for plot-only; avoids loading modelSetting')
     p.add_argument('--workers',type=int,default=8)
-    p.add_argument('--grid',type=int,nargs='+',default=[96,96],help='Nx Ny, optionally followed by 1')
+    p.add_argument('--grid',type=int,nargs='+',default=[96,96],help='Nx Ny [Nz]; Nz > 1 integrates a periodic 3D surface for --nphe')
     p.add_argument('--mu',type=float,default=0.,help='Energy offset from model.fermi, eV')
     p.add_argument('--kz',type=float,default=0.,help='Fixed reduced k3 coordinate')
     p.add_argument('--bands',type=int,nargs='+',help='Optional zero-based band indices')
@@ -265,11 +238,20 @@ def main(argv=None):
     p.add_argument('--arrow-step',type=int,default=8,help='Draw every Nth point of each contour (default: 8)')
     p.add_argument('--arrow-scale',type=float,default=1.,help='Positive multiplier for arrow lengths')
     p.add_argument('--component',choices=['all','x','y','z'],default='all',help='Plot all vector components (default), or select one; all components are saved')
+
+    p.add_argument('--nphe', action='store_true', help='Integrate the tau-squared population NPHE over the selected bands')
+    p.add_argument('--nphe-moment', choices=['spin','orbital','total'], default='total', help='Field coupling (orbital uses ACA)')
+    p.add_argument('--g', type=float, default=2., help='Spin g factor for NPHE')
+    p.add_argument('--eta', type=float, default=.06582, help='Population linewidth hbar/tau in eV')
+    p.add_argument('--dk', type=float, default=.0001, help='Cartesian x derivative step in inverse angstroms')
+    p.add_argument('--kbt', type=float, default=0., help='NPHE thermal energy in eV; zero uses a single contour level')
+    p.add_argument('--energy-nodes', type=int, default=12, help='Quadrature order per thermal energy interval')
     options=p.parse_args(argv)
-    if options.arrow_step<1 or not np.isfinite(options.arrow_scale) or options.arrow_scale<=0:
-        p.error("Arrow step and scale must be positive")
-    if len(options.grid) not in (2,3) or min(options.grid[:2])<3 or (len(options.grid)==3 and options.grid[2]!=1): 
-        p.error('Use --grid Nx Ny [1], with Nx,Ny>=3')
+    if options.nphe and (options.plot_only or not np.all(np.isfinite([options.eta,options.dk,options.kbt,options.g]))
+                         or min(options.dk,options.eta)<=0 or options.kbt<0 or options.energy_nodes<2):
+        p.error('--nphe needs a calculation, positive eta and dk, nonnegative kbt and at least two energy nodes')
+    if len(options.grid) not in (2,3) or min(options.grid[:2])<3 or (len(options.grid)==3 and (options.grid[2]<1 or (options.grid[2]>1 and not options.nphe))): 
+        p.error('Use --grid Nx Ny [Nz], with Nx,Ny>=3 and Nz>=1; Nz>1 requires --nphe')
     
     if options.data_dir and not options.plot_only: p.error('--data-dir is for --plot-only')
     if options.plot_only:
