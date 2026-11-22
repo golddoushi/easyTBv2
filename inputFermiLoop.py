@@ -90,8 +90,11 @@ def run(model, main_dir, options):
             volume[:, :, iz] = evaluate(model, points, options.workers)['energy'].reshape(energies.shape)
         tensor = NPHE_tensor(model, volume, ef, selected, options)
         rows = [[angle, ef, *tensor[:, d]] for d, angle in enumerate((0, 90))]
-        np.savetxt(output/'nphe_tau2.csv', rows, delimiter=',', comments='',
+        suffix = '' if options.iatoms is None else '_atoms_'+'_'.join(map(str,sorted(set(options.iatoms))))
+        np.savetxt(output/f'nphe_tau2{suffix}.csv', rows, delimiter=',', comments='',
                    header='angle_deg,mu_eV,lg_II_x_per_T,lg_II_y_per_T')
+        summary['nphe_method'] = ('uniform-drive Fermi-surface integral weighted by selected atom probabilities'
+                                  if options.iatoms is not None else 'uniform-drive Fermi-surface integral')
         summary['nphe_convention'] = 'j_a = E_x^2 sum_d K_ad B_d; normalized mesh average (single slice for Nz=1), BPVE native units'
     (output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
     plot(data,columns,output,options.component,options.iatoms,model.reciLattice,options.arrows,options.arrow_step,options.arrow_scale)
@@ -226,7 +229,7 @@ def main(argv=None):
     for flag in ('spin','orbital','soc'): 
         p.add_argument('--'+flag,action='store_true')
     p.add_argument('--atom-weights',action='store_true',help='Compute and save weights of every atom (default: off)')
-    p.add_argument('--iatoms',type=int,nargs='+',help='Zero-based atoms whose summed weight controls plot opacity')
+    p.add_argument('--iatoms',type=int,nargs='+',help='Weight the loop plot and uniform-drive NPHE integrand by the summed band probability on these zero-based atoms')
     p.add_argument('--plot-only',action='store_true',help='Read saved loop data; do not compute eigenstates')
     p.add_argument('--data-dir',help='Saved output directory for plot-only; avoids loading modelSetting')
     p.add_argument('--workers',type=int,default=8)
@@ -263,10 +266,10 @@ def main(argv=None):
         with np.load(output/'fermi_loops.npz') as stored:
             plot(stored['data'],stored['columns'].tolist(),output,options.component,options.iatoms,stored['reciprocal_lattice'],options.arrows,options.arrow_step,options.arrow_scale)
         return
-    if options.iatoms is not None and not options.atom_weights:
-        p.error('Use --atom-weights when computing, or --plot-only to select saved atoms')
+    if options.iatoms is not None:
+        options.atom_weights = True
     model, main_dir = setModel() if options.model=="configured" else setToymodel(options.model)
-    if options.iatoms is not None and max(options.iatoms)>=len(model.atomicOrbInfoList): p.error('Atom index out of range')
+    if options.iatoms is not None and (min(options.iatoms)<0 or max(options.iatoms)>=len(model.atomicOrbInfoList)): p.error('Atom index out of range')
     run(model,main_dir,options)
 
 if __name__=='__main__': main()

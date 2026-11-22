@@ -97,6 +97,8 @@ def NPHE_tensor(model, energies, ef, bands, options, trace=extractPeriodicContou
     Legacy [Nx,Ny,band] and Nz=1 use normalized planar contour quadrature.
     The returned tensor retains Cartesian x/y current and field components.
     At finite kBT convolve the energy-resolved loops with -f'(energy).
+    An atom selection weights the uniform-drive integrand by the summed band
+    probability on those atoms at each surface quadrature point.
     """
     if model.overlap or (options.nphe_moment != "orbital" and model.ispin != 2):
         raise ValueError("Loop NPHE requires an orthonormal basis and spin coupling requires paired spins")
@@ -107,6 +109,21 @@ def NPHE_tensor(model, energies, ef, bands, options, trace=extractPeriodicContou
         energies = energies[:,:,None,:]
     if energies.ndim != 4 or min(energies.shape[:3]) < 1:
         raise ValueError("Expected energies[Nx,Ny,Nz,band] or energies[Nx,Ny,band]")
+    magnetic = np.zeros((2,model.norbs,model.norbs), dtype=complex)
+    if options.nphe_moment in ("spin", "total"):
+        magnetic += options.g * model.spin[:2]/2
+    if options.nphe_moment in ("orbital", "total"):
+        magnetic += model.orbital[:2]
+    magnetic *= MU_B
+    atoms = getattr(options, "iatoms", None)
+    orbitals = None
+    if atoms is not None:
+        atoms = sorted(set(atoms))
+        if not atoms or atoms[0] < 0 or atoms[-1] >= len(model.atomicOrbInfoList):
+            raise ValueError("Invalid zero-based NPHE atom selection")
+        if len(atoms) < len(model.atomicOrbInfoList):
+            orbitals = [orb for atom in atoms for shell in model.atomicOrbInfoList[atom]["orbital index"]
+                        for orb in shell]
     planar = energies.shape[2] == 1
     normal = np.cross(basis[:,0],basis[:,1])
     area = np.linalg.norm(normal)
@@ -115,12 +132,6 @@ def NPHE_tensor(model, energies, ef, bands, options, trace=extractPeriodicContou
         raise ValueError("Single-slice integration by parts requires both in-plane current axes to lie in the sampled plane")
     normalization = area if planar else abs(np.linalg.det(reciprocal))
     bonds = model.iRvec @ model.lattice
-    magnetic = np.zeros((2,model.norbs,model.norbs), dtype=complex)
-    if options.nphe_moment in ("spin", "total"):
-        magnetic += options.g * model.spin[:2]/2
-    if options.nphe_moment in ("orbital", "total"):
-        magnetic += model.orbital[:2]
-    magnetic *= MU_B
     h = options.dk
     step = np.linalg.solve(reciprocal, [h, 0., 0.])
 
@@ -136,7 +147,7 @@ def NPHE_tensor(model, energies, ef, bands, options, trace=extractPeriodicContou
             dh = np.einsum("kr,rij->kij",phase*(1j*bonds[:,axis]),model.ham_R,optimize=True)
             velocity.append(np.einsum("ki,kij,kj->k",u.conj(),dh,u).real)
         z = np.einsum("ki,dij,kj->kd",u.conj(),magnetic,u,optimize=True).real
-        return np.stack(velocity,axis=1), z
+        return np.stack(velocity,axis=1), z, u
 
     def quadrature(level, band):
         if not planar:
@@ -153,13 +164,15 @@ def NPHE_tensor(model, energies, ef, bands, options, trace=extractPeriodicContou
             batch = max(1,min(1024,2000000//(model.norbs**2+len(bonds))))
             for start in range(0,len(points),batch):
                 q=points[start:start+batch]
-                v,z=vertices(q,band)
-                vp,zp=vertices(q+step,band)
-                vm,zm=vertices(q-step,band)
+                v,z,u=vertices(q,band)
+                vp,zp,_=vertices(q+step,band)
+                vm,zm,_=vertices(q-step,band)
                 speed=np.linalg.norm(v[:,:2] if planar else v,axis=1)
                 if np.any(speed<1e-10):
                     raise ValueError("Singular contour at a stationary point; shift mu or use finite kBT")
                 weight=measure[start:start+batch]/speed
+                if orbitals is not None:
+                    weight *= np.sum(np.abs(u[:, orbitals])**2, axis=1)
                 result += np.einsum("k,ka,kd->ad",weight,(vp+vm-2*v)[:,:2],z)
                 result -= np.einsum("k,ka,kd->ad",weight,v[:,:2],zp+zm-2*z)
         return result/(normalization*h*h*options.eta**2)
