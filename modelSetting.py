@@ -7,7 +7,7 @@ from fileio import DOSCAR
 
 def setModel():
     # Pbene, spin hall conductance
-    mainDir="./mcalc/FeCl2/"
+    mainDir="./mcalc/CrO/"
     model=System_w90(
         mainDir=mainDir,
         #hamR="omx",
@@ -17,6 +17,7 @@ def setModel():
         poscar="POSCAR",
         projections={
             "B":(0,),
+            "O":(1,),
             "N":(0,),
             "Ge":(0,0,1,2),
             #"Mn":(0,0,0,1,1,2,),
@@ -28,6 +29,7 @@ def setModel():
             "Pt":(0,1,2,),
             #"Pt":(0,0,1,1,2,2,),
             "C":(0,1,),
+            "Cr":(0,1,2,),
             "Fe":(0,1,2,),
             "Co":(0,1,2,),
             "Mo":(2,),
@@ -42,15 +44,15 @@ def setModel():
             #"Cl":(0,0,1,1,2,3),
             "H":(0,),
             #"H":(0,0,1,),
-            "Au":(0,0,0,1,1,2,2,),
-            "Sr":(0,0,0,1,1,2,2,),
-            "Ti":(0,0,0,1,1,2,),
-             "O":(0,0,1,1,2,),
+            #"Au":(0,0,0,1,1,2,2,),
+            #"Sr":(0,0,0,1,1,2,2,),
+            #"Ti":(0,0,0,1,1,2,),
+            # "O":(0,0,1,1,2,),
         },
         ispin=2,
         spinSeparated=True,
     )
-    #'''
+    '''
     # Symmetrize the direction-independent collinear and orbital-SOI
     # ingredients once, then assemble any requested magnetization direction.
     model.symmerizeCollinearAndSOI()
@@ -122,7 +124,7 @@ def setModel():
     #fermi=10.96516405 # VASP Pt
     #fermi=-2.63611399 # VASP PbSnH
     #fermi=-2.345       # VASP PbSn
-    fermi=-3.0         # VASP 2H-FeCl2 U=2.0
+    #fermi=-3.0         # VASP 2H-FeCl2 U=2.0
     #fermi=0.95         # VASP SL-MnBi2Te4 U=4.0
     #fermi=6.44577045         # VASP Mn3Sn
     #fermi=6.65112400         # VASP Mn3SnH
@@ -133,7 +135,7 @@ def setModel():
     #fermi=9.04361448           # VASP FePtH
     #fermi=-0.20789123834373*27.2113845  # OPENMX FePt
     #fermi=-0.20789123834373*27.2113845  # OPENMX FePtH
-    #fermi=DOSCAR(mainDir+"DOSCAR").fermi   # Fermi from DOSCAR
+    fermi=DOSCAR(mainDir+"DOSCAR").fermi   # Fermi from DOSCAR
     #fermi=0            # model hamiltonian
     model.setFermi(fermi)
 
