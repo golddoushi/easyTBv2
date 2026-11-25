@@ -1198,3 +1198,12 @@ def solveBandStructure(param):
         'orbital_eig': orbital_eig,
         'spinOrbital_eig': spinOrbital_eig,
     }
+
+def mapIndependentSamples(function, samples, ncores):
+    """Evaluate independent frozen configurations in input order."""
+    if ncores < 1:
+        raise ValueError("ncores must be positive")
+    if ncores == 1:
+        return list(map(function, samples))
+    with _bz_numerical_threads(1), ThreadPoolExecutor(max_workers=ncores) as executor:
+        return list(executor.map(function, samples))

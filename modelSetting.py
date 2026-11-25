@@ -143,6 +143,15 @@ def setModel():
 
 def setToymodel(name):
     """Spin-paired TB fixtures. The toy energy reference is zero eV."""
+    if name == "chain_2sites":
+        directory = "./mcalc/chain_2sites"
+        system = System_tb(directory, hamR="chain", ispin=2, projections={"A": [0], "B": [0]})
+        system.addExchangeSplitting([(0, (0,)), (1, (0,))],
+                                    -.24 * np.array([.35, .25, np.sqrt(.815)]))
+        system.addRashbaSOC()
+        system.getExchangeR(provenance="explicit")
+        system.setFermi(0.)
+        return system, directory
     if name in ("BN_afm_soc", "BN_fm_soc", "BN_fm_rashiba"):
         directory, seed = "./mcalc/BN", name
     elif name in ("2D-random-spin-ife", "2D-rashba-ife", "rashba-prb108", "radial-prb108"):

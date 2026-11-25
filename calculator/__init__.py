@@ -46,3 +46,4 @@ from .electronic_stages import Orbital_BlochSelfRotateV2, OrbitalVelocity_BlochS
 from .Grid import OrbitalHallConductance_BlochSelfRotateV2_LG_DM
 
 from .Grid import InverseFaradayTorque_BlochAcceleration_TDSE
+from .joint_epc import InverseFaradayTorque_JointEPC_TDSE
