@@ -1,0 +1,23 @@
+--- a/src/pot.F
++++ b/src/pot.F
+@@ -1383,9 +1383,18 @@
+          INTEGER SPIN
+          !
+          IF (SHOULD_VASPOUT_HAVE_TOTAL_POT(IO%WRT_POTENTIAL)) THEN
+-            CALL RC_FLIP_POTENTIAL(CVTOT, GRIDC, WDES%NCDIJ, .FALSE.)
++            ! The HDF5 writer gathers real-space planes.
++            IF (WDES%NCDIJ == 2) THEN
++               CALL RL_FLIP(CVTOT(1,1), GRIDC, 2, .TRUE.)
++            ELSE
++               CALL RC_FLIP_POTENTIAL(CVTOT, GRIDC, WDES%NCDIJ, .FALSE.)
++            END IF
+             CALL VH5_WRITE_POTENTIAL(IH5OUTFILEID, "total", GRIDC, CVTOT)
+-            CALL RC_FLIP_POTENTIAL(CVTOT, GRIDC, WDES%NCDIJ, .TRUE.)
++            IF (WDES%NCDIJ == 2) THEN
++               CALL RL_FLIP(CVTOT(1,1), GRIDC, 2, .FALSE.)
++            ELSE
++               CALL RC_FLIP_POTENTIAL(CVTOT, GRIDC, WDES%NCDIJ, .TRUE.)
++            END IF
+          END IF
+          !
+          IF (SHOULD_VASPOUT_HAVE_MU_POT(IO%WRT_POTENTIAL)) THEN
