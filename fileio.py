@@ -1816,7 +1816,6 @@ class ElectronSelfEnergy:
     def selfEnergyOnKpoints(self, kpoints, mp_grid, temperature, frequencyIndex=0):
         return self.expandToKpoints(self.selfEnergy(temperature,frequencyIndex),kpoints,mp_grid)
 
-
 class DOSCAR:
     def __init__(self,filePath='DOSCAR'):
         '''
@@ -1832,3 +1831,46 @@ class DOSCAR:
         print(f"Sampling grid points: {self.NEDOS=}")
         print(f"{self.fermi=}")
         
+class W90WIN:
+    """Read species-centred shell projections in Wannier90 input order."""
+    def __init__(self, filename):
+        import re
+        from pathlib import Path
+        lines = [re.split(r'[!#]', line)[0].strip() for line in Path(filename).read_text().splitlines()]
+        markers = [' '.join(line.lower().split()) for line in lines]
+        start = markers.index('begin projections')
+        stop = markers.index('end projections', start)
+        self.projections = {}
+        for line in filter(None, lines[start+1:stop]):
+            species, sep, spec = line.partition(':')
+            shells = [shell.strip().lower() for shell in spec.split(';')]
+            if not sep or not species.strip().isalpha() or any(s not in ('s','p','d','f') for s in shells):
+                raise ValueError(f'Unsupported Wannier projection in {filename}: {line}')
+            self.projections.setdefault(species.strip(), []).extend(shells)
+        spin = next((m for line in markers if (m := re.fullmatch(r'spin\s*[=:]\s*(up|down)', line))), None)
+        self.spin_channel = spin.group(1) if spin else None
+        self.spinors = any(re.fullmatch(r'spinors\s*[=:]\s*\.?t(?:rue)?\.?', line) for line in markers)
+
+class EIGENVAL:
+    """VASP eigenvalues in eV, indexed by k point, band, and spin."""
+    def __init__(self, filename):
+        with open(filename) as stream:
+            self.nspin = int(next(stream).split()[-1])
+            if self.nspin not in (1, 2):
+                raise ValueError('Invalid EIGENVAL spin count')
+            for _ in range(4):
+                next(stream)
+            _, nk, nb = map(int, next(stream).split())
+            self.kpoints = np.empty((nk, 3))
+            self.energies = np.empty((nk, nb, self.nspin))
+            records = (line.split() for line in stream if line.strip())
+            for ik in range(nk):
+                point = next(records)
+                if len(point) != 4:
+                    raise ValueError('Invalid EIGENVAL k-point row')
+                self.kpoints[ik] = point[:3]
+                for ib in range(nb):
+                    row = next(records)
+                    if len(row) != 1+2*self.nspin or int(row[0]) != ib+1:
+                        raise ValueError('Invalid EIGENVAL band row')
+                    self.energies[ik, ib] = row[1:1+self.nspin]

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from task import BZLineTask
 from task import solveSurfaceSpectraTask, solveBandStructure
-from modelSetting import setModel, setToymodel
+from modelSetting import setModel, setToymodel, setWannierModel
 
 def run_bandstructure(model,mainDir,options):
     out=Path(mainDir,options.subdir)
@@ -22,7 +22,7 @@ def run_bandstructure(model,mainDir,options):
     spin_proj, orbital_proj, soc_proj = options.spin, options.orbital, options.soc
     if soc_proj: spin_proj, orbital_proj = True, True
 
-    calc=BZLineTask(model, solveBandStructure, KPOINTS=mainDir+"/KPOINTS", ncores=options.workers,
+    calc=BZLineTask(model, solveBandStructure, KPOINTS=options.kpoints or str(Path(mainDir)/"KPOINTS"), ncores=options.workers,
                    args={"spin proj":spin_proj, "orbital proj":orbital_proj, "degen":1e-2},
                    )
     energies=np.zeros((calc.nkpt,model.norbs),dtype=float)
@@ -48,7 +48,51 @@ def run_bandstructure(model,mainDir,options):
                 if soc_proj: fout.write(f"{spinOrbital_eig[ik,iband]:15.6E}")
                 fout.write("\n")
             fout.write("\n")
-    return
+    return calc.kpath, energies
+
+def compare_bands(out,k,energies,reference,emax,channel):
+    import csv,json
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    delta = reference.kpoints-k if reference.kpoints.shape==k.shape else None
+    if delta is None or not np.allclose(delta,np.rint(delta),atol=1e-7,rtol=0):
+        raise ValueError('EIGENVAL and KPOINTS must contain the same ordered momenta')
+    dft=reference.energies[:,:energies.shape[1],:]
+    if channel:
+        index = 0 if channel == 'up' else 1
+        if reference.nspin != 2:
+            raise ValueError('--dft-spin requires a two-channel EIGENVAL')
+        dft = dft[:,:,index:index+1]
+    if dft.shape!=energies.shape:
+        raise ValueError('DFT band or spin dimensions do not cover the model')
+    error=(energies-dft)*1000
+    fig,axes=plt.subplots(1,energies.shape[2],squeeze=False,sharey=True)
+    report={}
+    with (out/'comparison.csv').open('w',newline='') as stream:
+        writer=csv.writer(stream)
+        writer.writerow(['k_index','kx','ky','kz','spin','band','dft_eV','wannier_eV','error_meV'])
+        for s,ax in enumerate(axes[0]):
+            label = 2 if channel=="down" else s+1
+            for ik,point in enumerate(k):
+                for b,value in enumerate(energies[ik,:,s]):
+                    writer.writerow([ik,*point,label,b+1,dft[ik,b,s],value,error[ik,b,s]])
+            mask=np.maximum(dft[:,:,s],energies[:,:,s])<=emax
+            e=error[:,:,s][mask]
+            if not len(e):
+                raise ValueError('No ranks in comparison energy window')
+            report[label]=dict(count=len(e),rms_meV=float(np.sqrt(np.mean(e**2))),max_abs_meV=float(np.max(abs(e))))
+            ax.plot(dft[:,:,s],color='black',lw=1,label=None)
+            ax.plot(energies[:,:,s],'--',color='tab:red',lw=1)
+            ax.set(title=f'Channel {label}',xlabel='KPOINTS index',ylabel='Energy (eV)')
+            ax.legend([ax.lines[0],ax.lines[dft.shape[1]]],['DFT','Wannier'])
+            if np.isfinite(emax): ax.set_ylim(top=emax)
+    fig.tight_layout()
+    fig.savefig(out/'bands.png',dpi=150)
+    plt.close(fig)
+    (out/'summary.json').write_text(json.dumps(report,indent=2))
+    print(json.dumps(report,indent=2))
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -60,10 +104,31 @@ def main():
     p.add_argument('--orbital',action='store_true',help='compute <L> for each state')
     p.add_argument('--soc',action='store_true',help='compute dimensionless ACA <L.S>/hbar^2 for each state')
     p.add_argument('--workers',type=int,default=8)
+    p.add_argument('--seeds', '--seed', nargs='+', type=Path, help='One scalar seed or two collinear seed paths, up then down')
+    p.add_argument('--soi',type=Path,help='Include SOC from this file for paired seeds')
+    p.add_argument('--kpoints',type=Path,help='Explicit reciprocal VASP KPOINTS')
+    p.add_argument('--eigenval',type=Path)
+    p.add_argument('--dft-spin',choices=('up','down'),help='DFT column for comparison to a single collinear seed')
+    p.add_argument('--compare',action='store_true')
+    p.add_argument('--compare-max-ev',type=float,default=np.inf)
     options=p.parse_args()
+    if options.seeds and len(options.seeds)>2: p.error('Supply one or two seeds')
+    if options.soi and len(options.seeds or [])!=2: p.error('--soi requires two collinear seeds')
+    if options.compare and not options.eigenval: p.error('--compare requires --eigenval')
+    if options.kpoints and not options.kpoints.read_text().splitlines()[2].lower().startswith('r'):
+        p.error('--kpoints requires an explicit reciprocal list')
+    if options.seeds:
+        model, mainDir = setWannierModel(options.seeds, options.soi)
+    else:
+        model, mainDir = setModel() if options.model=="configured" else setToymodel(options.model)
+    k,energy=run_bandstructure(model,mainDir,options)
+    out=Path(mainDir)/options.subdir
+    if options.eigenval:
+        from fileio import EIGENVAL
+        ref=EIGENVAL(options.eigenval)
+        np.savez_compressed(out/'dft_bands.npz',k_frac=ref.kpoints,energy_eV=ref.energies)
+        if options.compare: compare_bands(out,k,energy[:,:,None],ref,options.compare_max_ev,options.dft_spin)
 
-    model, mainDir = setModel() if options.model=="configured" else setToymodel(options.model)
-    run_bandstructure(model,mainDir,options)
 
 if __name__=='__main__':
     from multiprocessing import freeze_support

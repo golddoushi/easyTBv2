@@ -45,7 +45,7 @@ class System_w90(System):
                  poscar:str="POSCAR",projections:dict=None,ispin=1,
                  getAA:bool=True,trans_inv=True,
                  spinSeparated=None,
-                 scissor_shift=0.0, scissor_cutoff=None,
+                 scissor_shift=0.0, scissor_cutoff=None, spinSeeds=None,
                  ) -> None:
         '''
         The system in basis of wannier orbitals, with convention as below:
@@ -110,6 +110,8 @@ class System_w90(System):
         single_seed=os.path.join(mainDir,hamR)
         up_seed=single_seed+'.up'
         dn_seed=single_seed+'.dn'
+        if spinSeeds is not None:
+            up_seed,dn_seed = spinSeeds
         if spinSeparated is None:
             spinSeparated=(
                 ispin==2
@@ -318,9 +320,12 @@ class System_w90(System):
         forbidden = {'format', 'ispin', 'spinSeparated', 'hamR', 'poscar'} & set(options)
         if forbidden:
             raise ValueError('EPC reference fixes format, spin frame, seed and structure')
+        channels = getattr(source,'channels',())
+        if channels:
+            options['spinSeeds'] = [str(m.source_paths['chk'].with_suffix('')) for m in channels]
         system = cls(source.config['wannier_directory'], hamR=source.config['seedname'],
-                     poscar=str(source.source_paths['poscar']), format='VASP', ispin=1,
-                     spinSeparated=False, projections=projections, getAA=getAA, **options)
+                     poscar=str(source.source_paths['poscar']), format='VASP', ispin=2 if channels else 1,
+                     spinSeparated=bool(channels), projections=projections, getAA=getAA, **options)
         from elph.vasp import validate_wannier_frame
         validate_wannier_frame(system, source)
         original_vectors = tuple(map(tuple, system.iRvec))
@@ -840,6 +845,9 @@ class System_w90(System):
         return  chk_bra.v_matrix[ik1].conj() @ mat @ chk_ket.v_matrix[ik2].T
 
     def getSpinMatrice(self):
+        if self.ispin == 1:
+            self.spin = np.zeros((3, self.norbs, self.norbs), dtype=complex)
+            return
         super().getSpinMatrice()
         return
 

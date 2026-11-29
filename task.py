@@ -343,7 +343,7 @@ class BZLineTask:
         with open(self.KPOINTS, "r") as fin:
             data = fin.read().strip().split("\n")
         self.nkpt = int(data[1].split()[0])
-        self.kpath = np.loadtxt(data[3:3+self.nkpt])[:, :3]
+        self.kpath = np.loadtxt(data[3:3+self.nkpt],ndmin=2)[:, :3]
         
         print(f"Read {self.nkpt} k-points from {self.KPOINTS}")
         showElapsedTime()

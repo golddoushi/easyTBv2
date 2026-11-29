@@ -1,11 +1,33 @@
 import paramReader
-paramReader.readGlobalConst()
 import numpy as np
 from system import System_omx, System_w90, System_tb
 from fileio import DOSCAR
 
+def setWannierModel(seeds, soi=None):
+    """Initialize one scalar seed or a pair of collinear checkpoints in up/down order."""
+    from pathlib import Path
+    from fileio import W90WIN
+    if isinstance(seeds, (str, Path)):
+        seeds = [seeds]
+    paths = [Path(seed).resolve() for seed in seeds]
+    if len(paths) not in (1, 2) or (soi and len(paths) != 2):
+        raise ValueError('Supply one scalar seed or two collinear seeds for optional SOI')
+    wins = [W90WIN(str(path)+'.win') for path in paths]
+    if any(win.spinors or win.projections != wins[0].projections for win in wins):
+        raise ValueError('Expected scalar seeds with matching shell projections')
+    paired = len(paths) == 2
+    directory = str(paths[0].parent)
+    model = System_w90(directory, hamR=paths[0].name, projections=wins[0].projections,
+                       getAA=False, ispin=len(paths), spinSeparated=paired,
+                       spinSeeds=list(map(str, paths)) if paired else None)
+    if not paired and wins[0].spin_channel:
+        model.spin[2] = (1 if wins[0].spin_channel == 'up' else -1)*np.eye(model.norbs)
+    if soi:
+        model.includeSOCFromSOI(str(Path(soi).resolve()))
+    return model, directory
 
 def setModel():
+    paramReader.readGlobalConst()
     # Pbene, spin hall conductance
     mainDir="./mcalc/CrO/"
     model=System_w90(
@@ -142,6 +164,7 @@ def setModel():
     return model, mainDir
 
 def setToymodel(name):
+    paramReader.readGlobalConst()
     """Spin-paired TB fixtures. The toy energy reference is zero eV."""
     if name == "chain_2sites":
         directory = "./mcalc/chain_2sites"
