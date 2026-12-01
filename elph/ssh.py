@@ -224,6 +224,60 @@ class SSHModelEPC(EPCModel):
                 beta[ir, :n, :n] = beta[ir, n:, n:] = value
         return cls(model, phonon_model, alpha, beta)
 
+    @classmethod
+    def from_bond_files(cls, model, files, phonon_model=None):
+        """Load fitted per-checkpoint derivatives in blocked spin order."""
+        from pathlib import Path
+        if isinstance(files,(str, Path)):
+            files = [files]
+        if model.ispin == 2 and len(model._w90_chks) == 1:
+            raise ValueError('A spinor checkpoint requires spinor EPC data; this loader supports scalar and collinear exports')
+        if len(files) != len(model._w90_chks):
+            raise ValueError('Supply one SSH coefficient file per model spin channel')
+        alpha = np.zeros_like(model.ham_R.real)
+        for s,(filename,chk) in enumerate(zip(files,model._w90_chks)):
+            with np.load(filename,allow_pickle=False) as data:
+                if (str(data['units'])!='eV/Angstrom' or str(data['gauge'])!=chk.id
+                        or not np.allclose(data['lattice'],model.lattice,atol=1e-8,rtol=0)
+                        or not np.allclose(data['positions'],model.posinfo['pos ions (cart.)'],atol=1e-8,rtol=0)
+                        or not np.array_equal(data['orbital_atoms'],model.iorb2iatomMap[:chk.num_wann])
+                        or (len(files)==2 and int(data['spin'])!=s+1)):
+                    raise ValueError(f'SSH coefficients and Wannier frame disagree: {filename}')
+                bonds,values = data['bonds'],data['alpha']
+                n = chk.num_wann
+                if (bonds.shape != (len(bonds),3) or bonds.dtype.kind not in 'iu'
+                        or len(set(map(tuple,bonds))) != len(bonds) or values.shape!=(len(bonds),n,n)):
+                    raise ValueError('Invalid SSH coefficient dimensions')
+                block = slice(s*n,(s+1)*n)
+                for r,h in zip(bonds,values):
+                    if tuple(r) not in model.iRvecIndex:
+                        raise ValueError(f'SSH bond {r} outside electronic lattice grid')
+                    alpha[model.iRvecIndex[tuple(r)],block,block] = h
+        result = cls(model,phonon_model,alpha)
+        # The fit uses the ionic bond, including its cell translation, for all
+        # orbital pairs on the same two atoms.
+        centers = np.asarray(model.posinfo['pos ions (cart.)'])[result.orbital_atoms].T
+        vectors = (result.iRvec @ result.lattice)[:,:,None,None] + centers[:,None,:] - centers[:,:,None]
+        lengths = np.linalg.norm(vectors,axis=1,keepdims=True)
+        result.unit_bonds = np.divide(vectors,lengths,out=np.zeros_like(vectors),where=lengths>1e-12)
+        return result
+
+    def _frozen_hoppings(self,t,cells,u):
+        inverse = np.linalg.inv(t)
+        lookup = {tuple(cell):i for i,cell in enumerate(cells)}
+        orbital_u = u[:,self.orbital_atoms,:]
+        terms = {}
+        for ir,r in enumerate(self.iRvec):
+            if not np.any(self.alpha_R[ir]) and not np.any(self.beta_R[ir]):
+                continue
+            target = cells+r
+            wrapped = target-np.floor(target@inverse+1e-6).astype(int)@t
+            dest = [lookup[tuple(cell)] for cell in wrapped]
+            difference = orbital_u[dest,None,:,:]-orbital_u[:,:,None,:]
+            stretch = np.einsum('lijx,xij->lij',difference,self.unit_bonds[ir])
+            terms[tuple(r)] = self.alpha_R[ir]*stretch+0.5*self.beta_R[ir]*stretch**2
+        return terms
+
     def makeDisplacedModel(self, displacements):
         """Return an independent frozen snapshot of an equilibrium SSH model.
 

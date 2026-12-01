@@ -2,6 +2,6 @@
 
 from .base import EPCModel
 from .ssh import SSHModelEPC, SSHTimeOperators
-from .vasp import VaspWannierEPC
+from .vasp import VaspWannierEPC, VaspWannierCartesianEPC
 
-__all__ = ["EPCModel", "SSHModelEPC", "SSHTimeOperators", "VaspWannierEPC"]
+__all__ = ["EPCModel", "SSHModelEPC", "SSHTimeOperators", "VaspWannierEPC", "VaspWannierCartesianEPC"]

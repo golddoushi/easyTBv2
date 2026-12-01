@@ -15,12 +15,50 @@ class EPCModel(ABC):
     """
 
     def __init__(self, electronic_model, phonon_model):
-        if not isinstance(phonon_model, Phonon):
+        if phonon_model is not None and not isinstance(phonon_model, Phonon):
             raise TypeError("phonon_model must implement Phonon")
-        if len(phonon_model.masses) != len(electronic_model.atomicOrbInfoList):
+        if phonon_model is not None and len(phonon_model.masses) != len(electronic_model.atomicOrbInfoList):
             raise ValueError("Phonon and electronic atom counts differ")
         self.electronic_model = electronic_model
         self.phonon_model = phonon_model
+
+    def displacedSupercell(self, matrix, displacements):
+        """Build an independent static electronic snapshot; rows are cell-major, then atom."""
+        import copy
+        t = np.asarray(matrix)
+        if t.shape == (3,):
+            t = np.diag(t)
+        if t.shape != (3,3) or not np.issubdtype(t.dtype, np.integer) or np.linalg.det(t) <= 0:
+            raise ValueError('Expected integer repeats or a positive-volume integer supercell matrix')
+        model = self.electronic_model
+        n = round(np.linalg.det(t))
+        nat = len(model.atomicOrbInfoList)
+        u = np.asarray(displacements)
+        if u.shape != (n*nat,3) or np.iscomplexobj(u) or not np.isfinite(u).all():
+            raise ValueError(f'Expected {n*nat} finite Cartesian displacement rows in Angstrom')
+        self.validate()
+        snapshot = copy.deepcopy(model)
+        snapshot.make_supercell(t, omitRHam=True, cell_hoppings=lambda cells:
+                                self._frozen_hoppings(t, cells, u.reshape(n,nat,3)))
+        # A Hermitian eigensolver silently discards one triangle. Check reciprocal
+        # real-space blocks before averaging the small PAW export residual.
+        reverse = [snapshot.iRvecIndex[tuple(-r)] for r in snapshot.iRvec]
+        adjoint = snapshot.ham_R[reverse].conj().transpose(0, 2, 1)
+        residual = np.max(np.abs(snapshot.ham_R - adjoint))
+        if not np.isfinite(residual) or residual > 1e-5:
+            raise ValueError(f'Non-Hermitian supercell hopping blocks, residual {residual:g} eV')
+        snapshot.real_space_hermiticity_residual_ev = float(residual)
+        snapshot.ham_R = (snapshot.ham_R + adjoint)/2
+        if snapshot.nonexchange_R is not None:
+            snapshot.nonexchange_R = snapshot.ham_R - snapshot.exchange_R
+        orbital_u = u[snapshot.iorb2iatomMap].T
+        snapshot.rList += orbital_u
+        snapshot.posinfo['pos ions (cart.)'] = np.asarray(snapshot.posinfo['pos ions (cart.)']) + u
+        snapshot.posinfo['pos ions (frac.)'] = snapshot.posinfo['pos ions (cart.)'] @ np.linalg.inv(snapshot.lattice)
+        if snapshot.AA_R_W is not None:
+            indices = np.arange(snapshot.norbs)
+            snapshot.AA_R_W[snapshot.iRvecIndex[(0,0,0)]][:,indices,indices] += orbital_u
+        return snapshot
 
     @abstractmethod
     def validate(self):
@@ -66,3 +104,5 @@ class EPCModel(ABC):
     def matrixElementsBatchBounded(self, kpoints, q, vectors_k, vectors_kq, *, workspaceBytes):
         """Optional provider workspace control; analytic models use caller batches."""
         return self.matrixElementsBatch(kpoints, q, vectors_k, vectors_kq)
+
+
