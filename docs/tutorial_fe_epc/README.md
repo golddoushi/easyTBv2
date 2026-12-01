@@ -229,3 +229,11 @@ done
 The Cartesian calculation reads the unified `wannelph.h5`, contracts the prescribed Cartesian displacements (Å) at the commensurate supercell phonon momenta, and Fourier-interpolates the electronic momentum. The static calculation uses the equilibrium `.win`, `.chk`, `.eig` and POSCAR. Each fitted SSH file contains real radial derivatives in eV/Å, the primitive bond translations, the spin channel and a checkpoint fingerprint. The fit uses the nearest shell for each ordered primitive atom pair. For bcc Fe this gives eight directed nearest neighbours. Its printed relative residual measures the fraction of the training vertex left unexplained by this radial model.
 
 Both routes fold the corrected hoppings into a standard supercell Hamiltonian. Displacement rows follow the primitive cell origins in lexicographic order inside the supercell, then the primitive POSCAR atom order. Each run writes `tbbands.txt` and full-precision `bands.npz`. The latter includes `collinear_energy_eV[k,band,spin]` when comparing paired seeds. Subtract equilibrium energies from displaced energies at matching k, spin and sorted rank to evaluate displacement-induced shifts. Each comparison also produces a two-panel `bands.png`, `comparison.csv` and a per-spin `summary.json`.
+
+### Compare displacement-induced band shifts
+
+```bash
+"$PY" "$TUTORIAL/band_shifts.py" "$P/native"
+```
+
+Open `$P/native/band_shifts.csv` and filter by displacement case, route, spin and band. Plot `dft_shift_meV` and `model_shift_meV` against `k_index` to compare the shifts along the path. Each shift is the displaced energy minus the equilibrium energy for the same spin and sorted band rank. The script checks the fractional k coordinates at each path index, preserving repeated visits to the same momentum. At a crossing, the orbital character of a given rank can change. The signed `shift_error_meV` is the model shift minus the DFT shift.
