@@ -1,0 +1,33 @@
+SYSTEM = bcc Fe magnetic export test
+ENCUT=550
+PREC=Accurate
+ISPIN=2
+MAGMOM=3
+NBANDS=30
+ISYM=-1
+LREAL=F
+ISMEAR=1
+SIGMA=0.026
+EDIFF=1e-8
+LWAVE=T
+LCHARG=F
+LMAXMIX=4
+KPAR=48
+LWANNIER90=T
+LWRITE_SOI=F
+NUM_WANN=9
+WANNIER90_WIN="
+num_iter=0
+dis_num_iter=300
+write_hr=T
+begin projections
+Fe:s;p;d
+end projections
+dis_froz_max=10
+dis_win_max=80
+"
+ALGO=Exact
+ISTART=0
+ICHARG=11
+NELM=1
+IVDW=12
