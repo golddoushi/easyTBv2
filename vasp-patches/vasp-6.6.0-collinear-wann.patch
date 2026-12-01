@@ -1,28 +1,6 @@
-diff --git a/src/elphon_base.F b/src/elphon_base.F
-index 839c6c9..50f27ce 100644
---- a/src/elphon_base.F
-+++ b/src/elphon_base.F
-@@ -143,6 +143,7 @@ module elphon_base
-                           !< -1 - no
-                           !<  0 - only use if FFT requires too much storage (heuristic)
-                           !<  1 - yes
-+        integer :: wann_spin=0 ! selected collinear channel, required for magnetic Wannier export
-         integer :: mels_use !< which mode to use to compute electron-phonon matrix elements
-         logical :: lgaddv !< add the contribution from g_v
-         logical :: lgaddt !< add the contribution from g_t
-@@ -425,6 +426,7 @@ module elphon_base
-         call process_incar(incar, 'elph_mels', elph_mels, ierr)
-         if (lowercase(elph_mels)=='wann') then
-             elphin%mels_use = elph_mels_use_wann
-+            call process_incar(incar, 'elph_wann_spin', elphin%wann_spin, ierr)
-         else if (lowercase(elph_mels)=='pw') then
-             elphin%mels_use = elph_mels_use_pw
-         endif
-diff --git a/src/elphon_driver.F b/src/elphon_driver.F
-index 1ff74f7..2ef4c28 100644
 --- a/src/elphon_driver.F
 +++ b/src/elphon_driver.F
-@@ -86,9 +86,12 @@ __GPU USE moffload_struct_def
+@@ -86,9 +86,9 @@
  #endif
  
      if (elph_set%mels_use==elph_mels_use_wann) then
@@ -31,14 +9,20 @@ index 1ff74f7..2ef4c28 100644
 -        call wann_read(w%wdes%nb_tot,w%wdes%vkpt,latt_cur%a)
 +        if (w%wdes%lnoncollinear.or.info%ialgo/=2.or.symm%isym/=-1) &
 +            call vtutor%error('ELPH_MELS=wann requires collinear/no-SOC, ALGO=None, ISYM=-1')
-+        if (w%wdes%ispin==1.and.elph_set%wann_spin==0) elph_set%wann_spin=1
-+        if (elph_set%wann_spin<1.or.elph_set%wann_spin>w%wdes%ispin) &
-+            call vtutor%error('Set ELPH_WANN_SPIN to the desired collinear channel (1 or 2)')
-+        call wann_read(w%wdes%nb_tot,w%wdes%vkpt,latt_cur%a,w%wdes%ispin,elph_set%wann_spin)
++        call wann_read(w%wdes%nb_tot,w%wdes%vkpt,latt_cur%a,w%wdes%ispin)
          ! wann selects the Cartesian matrix exporter, not a native self-energy driver.
          elph_set%driver=elph_driver_mels
          elph_set%mels_cart=.true.
-@@ -457,7 +460,7 @@ __GPU USE moffload_struct_def
+@@ -400,7 +400,7 @@
+                            get_elph_kpoints_eigenvals_list, get_elph_nkpoints_local, &
+                            elph_progress, wdes_get_global_band_index
+     USE elphon_mels, ONLY: elph_mels_compute_g, elph_mels_compute_g_ibz, elph_mels_set_wavemap_pointer, elph_mels_set_ikp_fbz_list_pointer
+-    USE elphon_wann_export, ONLY: wann_begin, wann_emit, wann_finish
++    USE elphon_wann_export, ONLY: wann_select, wann_begin, wann_emit, wann_finish
+     USE elphon_base, ONLY: elph_mels_use_pw, elph_mels_use_wann
+     USE tutor, ONLY: vtutor
+     USE elphon_accumulators, ONLY: elph_accumulator_g
+@@ -457,31 +457,34 @@
              .not.elph_set%lgaddv.or..not.elph_set%lgaddd.or..not.elph_set%lgaddp.or..not.elph_set%lgaddr.or. &
              elph_set%lgaddq.or.elph_set%lgadds.or.elph_set%lgaddt) &
              call vtutor%error('Wannier export requires complete physical PW/ae semilocal vertex')
@@ -47,43 +31,109 @@ index 1ff74f7..2ef4c28 100644
              elph_mels%band_start_k/=1.or.elph_mels%band_start_kp/=1.or. &
              elph_mels%nbands_k/=elph_mels%wdes_dense_ibz%nb_tot.or.elph_mels%nbands_local/=elph_mels%nbands_k.or. &
              kpoints%mode==LineMode.or.kpoints%mode==ExplicitList) &
-@@ -476,7 +479,7 @@ __GPU USE moffload_struct_def
-                     call kpoint_init_kibz(triplet%k,kpoints,elph_mels%latt_cur,ik)
-                     call kpoint_init_kint(triplet%q,kpoints,triplet%k%kint-triplet%kp%kint)
-                     call elph_mels_compute_g(elph_mels,elph_set,kpoints,triplet%k%kindex, &
+             call vtutor%error('Wannier export requires full bands, ISYM=-1 and regular full mesh')
+-        call wann_begin(elph_mels%comm_global,elph_mels%natoms_pc,elph_mels%w_dense_ibz%celtot, &
+-                        kpoints%vkpt,wave_map%nkpts_batch,wann_rounds)
+-        ! Unequal batches (including empty ranks) participate in the same gathers.
+-        do ikp=1,wann_rounds
+-            ikp_ibz=0
+-            if (ikp<=wave_map%nkpts_batch) then
+-                ikp_ibz=wave_map%kpoints_index(ikp+wave_map%nkpts_orig)
+-                call kpoint_init_kibz(triplet%kp,kpoints,elph_mels%latt_cur,ikp_ibz)
+-            endif
+-            do ik=1,kpoints%nkfull
+-                if (ikp_ibz>0) then
+-                    call kpoint_init_kibz(triplet%k,kpoints,elph_mels%latt_cur,ik)
+-                    call kpoint_init_kint(triplet%q,kpoints,triplet%k%kint-triplet%kp%kint)
+-                    call elph_mels_compute_g(elph_mels,elph_set,kpoints,triplet%k%kindex, &
 -                         triplet%kp%kindex,triplet%q%kindex,1,gcart_kkp,gmode_kkp)
-+                         triplet%kp%kindex,triplet%q%kindex,elph_set%wann_spin,gcart_kkp,gmode_kkp)
++        do isp=1,elph_mels%ispin
++            call wann_select(isp)
++            call wann_begin(elph_mels%comm_global,elph_mels%natoms_pc,elph_mels%w_dense_ibz%celtot, &
++                            kpoints%vkpt,wave_map%nkpts_batch,wann_rounds)
++            ! Unequal batches (including empty ranks) participate in the same gathers.
++            do ikp=1,wann_rounds
++                ikp_ibz=0
++                if (ikp<=wave_map%nkpts_batch) then
++                    ikp_ibz=wave_map%kpoints_index(ikp+wave_map%nkpts_orig)
++                    call kpoint_init_kibz(triplet%kp,kpoints,elph_mels%latt_cur,ikp_ibz)
                  endif
-                 call wann_emit(ik,ikp_ibz,gcart_kkp)
+-                call wann_emit(ik,ikp_ibz,gcart_kkp)
++                do ik=1,kpoints%nkfull
++                    if (ikp_ibz>0) then
++                        call kpoint_init_kibz(triplet%k,kpoints,elph_mels%latt_cur,ik)
++                        call kpoint_init_kint(triplet%q,kpoints,triplet%k%kint-triplet%kp%kint)
++                        call elph_mels_compute_g(elph_mels,elph_set,kpoints,triplet%k%kindex, &
++                             triplet%kp%kindex,triplet%q%kindex,isp,gcart_kkp,gmode_kkp)
++                    endif
++                    call wann_emit(ik,ikp_ibz,gcart_kkp)
++                enddo
              enddo
-diff --git a/src/elphon_wann_export.F b/src/elphon_wann_export.F
-index 4a0f64d..0743581 100644
++            call wann_finish()
+         enddo
+-        call wann_finish()
+         return
+     endif
+ 
 --- a/src/elphon_wann_export.F
 +++ b/src/elphon_wann_export.F
-@@ -11,6 +11,8 @@ module elphon_wann_export
+@@ -11,10 +11,19 @@
    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
    implicit none
    private
+-  public :: wann_read, wann_bridge, wann_begin, wann_emit, wann_finish
+-  integer, save :: nb,nw,nref,nk,nat
+-  complex(q), allocatable, save :: uref(:,:,:),coeff(:,:,:),href(:,:,:)
+-  real(q), allocatable, save :: kref(:,:),eref(:,:),ksrc(:,:),sendbuf(:,:,:,:,:),recvbuf(:,:,:,:,:,:)
 +  integer,private :: nspin,channel
 +  character(16),private :: seed
-   public :: wann_read, wann_bridge, wann_begin, wann_emit, wann_finish
-   integer, save :: nb,nw,nref,nk,nat
-   complex(q), allocatable, save :: uref(:,:,:),coeff(:,:,:),href(:,:,:)
-@@ -31,7 +33,8 @@ contains
++  public :: wann_select, wann_read, wann_bridge, wann_begin, wann_emit, wann_finish
++  type :: wann_frame
++    integer :: nb,nw,nref,nk
++    complex(q), allocatable :: uref(:,:,:),coeff(:,:,:),href(:,:,:)
++    real(q), allocatable :: kref(:,:),eref(:,:),ksrc(:,:)
++  end type
++  type(wann_frame), target, save :: frames(2)
++  type(wann_frame), pointer :: frame
++  integer, save :: nat
++  real(q), allocatable, save :: sendbuf(:,:,:,:,:),recvbuf(:,:,:,:,:,:)
++  integer(HID_T), save :: file_id
+   integer, allocatable, save :: received(:,:)
+   logical, allocatable, save :: seen(:,:)
+   type(communic), save :: comm
+@@ -31,7 +40,24 @@
      if (err<0) call vtutor%error('ELPH_MELS=wann: wannelph.h5 HDF5 operation failed')
    end subroutine
  
 -  subroutine wann_read(expected_bands,expected_k,lattice)
-+  subroutine wann_read(expected_bands,expected_k,lattice,spin_count,spin_index)
-+    integer,intent(in) :: spin_count,spin_index
++  subroutine wann_select(isp)
++    integer,intent(in) :: isp
++    channel=isp
++    frame=>frames(isp)
++  end subroutine
++
++  subroutine wann_read(expected_bands,expected_k,lattice,spin_count)
++    integer,intent(in) :: expected_bands,spin_count
++    real(q),intent(in) :: expected_k(:,:),lattice(3,3)
++    integer :: isp
++    nspin=spin_count
++    do isp=1,nspin
++      call wann_select(isp)
++      call read_frame(expected_bands,expected_k,lattice)
++    enddo
++  end subroutine
++
++  subroutine read_frame(expected_bands,expected_k,lattice)
      integer,intent(in) :: expected_bands
      real(q),intent(in) :: expected_k(:,:),lattice(3,3)
      integer :: unit,ios,ne,mesh(3),nntot,dis,i,j,k,n,ib,ik,packed_row
-@@ -44,16 +47,18 @@ contains
+@@ -43,91 +69,93 @@
+     character(80) :: header
      character(20) :: checkpoint
      logical :: exists
-     if (allocated(uref)) call vtutor%error('Wannier input initialized twice')
-+    nspin=spin_count; channel=spin_index; seed="wannier90"
+-    if (allocated(uref)) call vtutor%error('Wannier input initialized twice')
++    if (allocated(frame%uref)) call vtutor%error('Wannier input initialized twice')
++    seed="wannier90"
 +    if(nspin==2) write(seed,"(a,i1)") "wannier90.",channel
      ! Check every required input before reading any large arrays.
 -    inquire(file='wannier90.chk',exist=exists)
@@ -102,17 +152,109 @@ index 4a0f64d..0743581 100644
 +    open(newunit=unit,file=trim(seed)//'.chk',form='unformatted',status='old',action='read',iostat=ios)
      call io_check(ios,'wannier90.chk')
      read(unit,iostat=ios); call io_check(ios,'chk header')
-     read(unit,iostat=ios) nb; call io_check(ios,'chk bands')
-@@ -120,7 +125,7 @@ contains
+-    read(unit,iostat=ios) nb; call io_check(ios,'chk bands')
++    read(unit,iostat=ios) frame%nb; call io_check(ios,'chk bands')
+     read(unit,iostat=ios) ne; call io_check(ios,'chk exclusions')
+-    if (nb/=expected_bands.or.ne/=0) call vtutor%error('Wannier checkpoint requires full source bands and no excluded bands')
++    if (frame%nb/=expected_bands.or.ne/=0) call vtutor%error('Wannier checkpoint requires full source bands and no excluded bands')
+     read(unit,iostat=ios); call io_check(ios,'chk exclusion record')
+     read(unit,iostat=ios) alat; call io_check(ios,'chk lattice')
+     read(unit,iostat=ios) recip; call io_check(ios,'chk reciprocal lattice')
+     ! Wannier90 stores lattice vectors as rows; VASP LATT_CUR%A uses columns.
+     if (.not.all(ieee_is_finite(alat)).or.maxval(abs(alat-transpose(lattice)))>1e-7_q) &
+       call vtutor%error('Wannier checkpoint lattice differs from POSCAR')
+-    read(unit,iostat=ios) nref; call io_check(ios,'chk k count')
++    read(unit,iostat=ios) frame%nref; call io_check(ios,'chk k count')
+     read(unit,iostat=ios) mesh; call io_check(ios,'chk mesh')
+-    if (nref/=size(expected_k,2).or.any(mesh<1).or.product(mesh)/=nref) call vtutor%error('Wannier checkpoint mesh differs from WAVECAR')
+-    allocate(kref(3,nref),eref(nb,nref))
+-    read(unit,iostat=ios) kref; call io_check(ios,'chk k coordinates')
+-    if (.not.all(ieee_is_finite(kref)).or.maxval(abs(kref-expected_k))>1e-9_q) &
++    if (frame%nref/=size(expected_k,2).or.any(mesh<1).or.product(mesh)/=frame%nref) call vtutor%error('Wannier checkpoint mesh differs from WAVECAR')
++    allocate(frame%kref(3,frame%nref),frame%eref(frame%nb,frame%nref))
++    read(unit,iostat=ios) frame%kref; call io_check(ios,'chk k coordinates')
++    if (.not.all(ieee_is_finite(frame%kref)).or.maxval(abs(frame%kref-expected_k))>1e-9_q) &
+       call vtutor%error('Wannier checkpoint and equilibrium WAVECAR k order differ')
+     read(unit,iostat=ios) nntot; call io_check(ios,'chk neighbors')
+-    read(unit,iostat=ios) nw; call io_check(ios,'chk Wannier count')
+-    if (nw<1.or.nw>nb.or.nntot<1) call vtutor%error('Invalid Wannier checkpoint dimensions')
++    read(unit,iostat=ios) frame%nw; call io_check(ios,'chk Wannier count')
++    if (frame%nw<1.or.frame%nw>frame%nb.or.nntot<1) call vtutor%error('Invalid Wannier checkpoint dimensions')
+     read(unit,iostat=ios); call io_check(ios,'chk checkpoint state')
+     read(unit,iostat=ios) dis; call io_check(ios,'chk disentanglement')
+-    allocate(uref(nb,nw,nref),local(nw,nw,nref),eye(nw,nw))
++    allocate(frame%uref(frame%nb,frame%nw,frame%nref),local(frame%nw,frame%nw,frame%nref),eye(frame%nw,frame%nw))
+     eye=0
+-    do i=1,nw
++    do i=1,frame%nw
+       eye(i,i)=1
+     enddo
+     if (dis/=0) then
+       read(unit,iostat=ios) omega; call io_check(ios,'chk invariant spread')
+-      allocate(window(nb,nref),ndim(nref),packed(nb,nw,nref),optimal(nb,nw,nref))
++      allocate(window(frame%nb,frame%nref),ndim(frame%nref),packed(frame%nb,frame%nw,frame%nref),optimal(frame%nb,frame%nw,frame%nref))
+       read(unit,iostat=ios) window; call io_check(ios,'chk disentanglement windows')
+       read(unit,iostat=ios) ndim; call io_check(ios,'chk window dimensions')
+       read(unit,iostat=ios) packed; call io_check(ios,'chk optimal gauge')
+       optimal=0
+-      do k=1,nref
+-        if (count(window(:,k)/=0)/=ndim(k).or.ndim(k)<nw.or.ndim(k)>nb) call vtutor%error('Invalid Wannier disentanglement window')
++      do k=1,frame%nref
++        if (count(window(:,k)/=0)/=ndim(k).or.ndim(k)<frame%nw.or.ndim(k)>frame%nb) call vtutor%error('Invalid Wannier disentanglement window')
+         packed_row=0
+-        do i=1,nb
++        do i=1,frame%nb
+           if (window(i,k)==0) cycle
+           packed_row=packed_row+1
+           optimal(i,:,k)=packed(packed_row,:,k)
+         enddo
+       enddo
+-    else if (nb/=nw) then
++    else if (frame%nb/=frame%nw) then
+       call vtutor%error('A checkpoint without disentanglement must have equal band and Wannier counts')
+     endif
+     read(unit,iostat=ios) local; call io_check(ios,'chk local gauge')
+-    do k=1,nref
++    do k=1,frame%nref
+       if (dis/=0) then
+-        uref(:,:,k)=matmul(optimal(:,:,k),local(:,:,k))
++        frame%uref(:,:,k)=matmul(optimal(:,:,k),local(:,:,k))
+       else
+-        uref(:,:,k)=local(:,:,k)
++        frame%uref(:,:,k)=local(:,:,k)
+       endif
+-      if (.not.all(ieee_is_finite(real(uref(:,:,k),q))).or..not.all(ieee_is_finite(aimag(uref(:,:,k))))) &
++      if (.not.all(ieee_is_finite(real(frame%uref(:,:,k),q))).or..not.all(ieee_is_finite(aimag(frame%uref(:,:,k))))) &
+         call vtutor%error('Nonfinite Wannier gauge')
+-      if (maxval(abs(matmul(conjg(transpose(uref(:,:,k))),uref(:,:,k))-eye))>1e-9_q) &
++      if (maxval(abs(matmul(conjg(transpose(frame%uref(:,:,k))),frame%uref(:,:,k))-eye))>1e-9_q) &
+         call vtutor%error('Wannier gauge is not an isometry')
+     enddo
+     read(unit,iostat=ios); call io_check(ios,'chk overlaps')
+-    allocate(centres(3,nw),spreads(nw))
++    allocate(centres(3,frame%nw),spreads(frame%nw))
+     read(unit,iostat=ios) centres; call io_check(ios,'chk centres')
+     read(unit,iostat=ios) spreads; call io_check(ios,'chk spreads')
      read(unit,iostat=ios)
      if (ios>=0) call vtutor%error('Unexpected trailing Wannier checkpoint record')
      close(unit)
 -    open(newunit=unit,file='wannier90.eig',status='old',action='read',iostat=ios)
 +    open(newunit=unit,file=trim(seed)//'.eig',status='old',action='read',iostat=ios)
      call io_check(ios,'wannier90.eig')
-     allocate(eig_seen(nb,nref)); eig_seen=.false.
-     do n=1,nb*nref
-@@ -143,7 +148,7 @@ contains
+-    allocate(eig_seen(nb,nref)); eig_seen=.false.
+-    do n=1,nb*nref
++    allocate(eig_seen(frame%nb,frame%nref)); eig_seen=.false.
++    do n=1,frame%nb*frame%nref
+       read(unit,*,iostat=ios) ib,ik,energy; call io_check(ios,'wannier90.eig')
+-      if (ib<1.or.ib>nb.or.ik<1.or.ik>nref.or..not.ieee_is_finite(energy)) call vtutor%error('Invalid Wannier eigenvalue index/value')
++      if (ib<1.or.ib>frame%nb.or.ik<1.or.ik>frame%nref.or..not.ieee_is_finite(energy)) call vtutor%error('Invalid Wannier eigenvalue index/value')
+       if (eig_seen(ib,ik)) call vtutor%error('Duplicate Wannier eigenvalue')
+-      eref(ib,ik)=energy; eig_seen(ib,ik)=.true.
++      frame%eref(ib,ik)=energy; eig_seen(ib,ik)=.true.
+     enddo
+     read(unit,*,iostat=ios) energy
+     if (ios>=0) call vtutor%error('Unexpected trailing Wannier eigenvalue data')
+@@ -143,20 +171,20 @@
      complex(q),allocatable :: hr(:,:,:),reconstructed(:,:,:)
      complex(q) :: factor
      character(256) :: line
@@ -121,7 +263,24 @@ index 4a0f64d..0743581 100644
      call io_check(ios,'wannier90_hr.dat')
      read(hrunit,'(A)',iostat=ios) line; call io_check(ios,'HR header')
      read(hrunit,*,iostat=ios) nh; call io_check(ios,'HR Wannier count')
-@@ -169,7 +174,7 @@ contains
+     read(hrunit,*,iostat=ios) nr; call io_check(ios,'HR translation count')
+-    if (nh/=nw.or.nr<1) call vtutor%error('HR dimensions differ from checkpoint')
+-    allocate(degeneracy(nr),vectors(3,nr),hr(nw,nw,nr),present(nw,nw,nr),reconstructed(nw,nw,nref))
++    if (nh/=frame%nw.or.nr<1) call vtutor%error('HR dimensions differ from checkpoint')
++    allocate(degeneracy(nr),vectors(3,nr),hr(frame%nw,frame%nw,nr),present(frame%nw,frame%nw,nr),reconstructed(frame%nw,frame%nw,frame%nref))
+     read(hrunit,*,iostat=ios) degeneracy; call io_check(ios,'HR degeneracies')
+     if (any(degeneracy<1)) call vtutor%error('Nonpositive HR degeneracy')
+     present=.false.
+     do r=1,nr
+-      do t=1,nw*nw
++      do t=1,frame%nw*frame%nw
+         read(hrunit,*,iostat=ios) rv,a,b,re,im; call io_check(ios,'HR entries')
+-        if (min(a,b)<1.or.max(a,b)>nw.or..not.ieee_is_finite(re).or..not.ieee_is_finite(im)) call vtutor%error('Invalid HR entry')
++        if (min(a,b)<1.or.max(a,b)>frame%nw.or..not.ieee_is_finite(re).or..not.ieee_is_finite(im)) call vtutor%error('Invalid HR entry')
+         if (present(a,b,r)) call vtutor%error('Duplicate HR matrix entry')
+         if (t==1) vectors(:,r)=rv
+         if (any(rv/=vectors(:,r))) call vtutor%error('Mixed HR translations')
+@@ -169,14 +197,14 @@
      read(hrunit,*,iostat=ios) rv
      if (ios>=0) call vtutor%error('Unexpected trailing HR entries')
      close(hrunit)
@@ -130,73 +289,221 @@ index 4a0f64d..0743581 100644
      call io_check(ios,'wannier90_wsvec.dat')
      read(wsunit,'(A)',iostat=ios) line; call io_check(ios,'wsvec header')
      if (index(line,'use_ws_distance=.true.')==0) call vtutor%error('wsvec must declare use_ws_distance=.true.')
-@@ -218,7 +223,7 @@ contains
+     present=.false.; reconstructed=0
+-    do t=1,nr*nw*nw
++    do t=1,nr*frame%nw*frame%nw
+       read(wsunit,*,iostat=ios) wv,a,b; call io_check(ios,'wsvec block')
+-      if (min(a,b)<1.or.max(a,b)>nw) call vtutor%error('Invalid wsvec orbital')
++      if (min(a,b)<1.or.max(a,b)>frame%nw) call vtutor%error('Invalid wsvec orbital')
+       r=0
+       do s=1,nr
+         if (all(wv==vectors(:,s))) r=s
+@@ -193,8 +221,8 @@
+           if (all(shifts(:,i)==shift)) call vtutor%error('Duplicate wsvec image')
+         enddo
+         shifts(:,s)=shift
+-        do i=1,nref
+-          angle=2*acos(-1._q)*dot_product(kref(:,i),real(wv+shift,q))
++        do i=1,frame%nref
++          angle=2*acos(-1._q)*dot_product(frame%kref(:,i),real(wv+shift,q))
+           factor=cmplx(cos(angle),sin(angle),q)/(real(degeneracy(r),q)*nimg)
+           reconstructed(a,b,i)=reconstructed(a,b,i)+hr(a,b,r)*factor
+         enddo
+@@ -206,36 +234,46 @@
+     close(wsunit)
+     ! Bound six-decimal HR coefficient rounding; PAW bridge tolerance stays strict.
+     tolerance=sqrt(2._q)*5.01e-7_q*sum(1._q/real(degeneracy,q))
+-    do i=1,nref
+-      reconstructed(:,:,i)=reconstructed(:,:,i)-matmul(conjg(transpose(uref(:,:,i))),uref(:,:,i)*spread(eref(:,i),2,nw))
++    do i=1,frame%nref
++      reconstructed(:,:,i)=reconstructed(:,:,i)-matmul(conjg(transpose(frame%uref(:,:,i))),frame%uref(:,:,i)*spread(frame%eref(:,i),2,frame%nw))
+     enddo
+     if (maxval(abs(reconstructed))>tolerance) call vtutor%error('Wannier HR/wsvec Hamiltonian differs from checkpoint/eig')
+   end subroutine
+ 
+   subroutine wann_bridge(b,sr,ss,ids,layout,ksource)
++    complex(q),intent(in) :: b(:,:,:,:),sr(:,:,:,:),ss(:,:,:,:)
++    real(q),intent(in) :: ids(:,:),layout(:,:),ksource(:,:)
++    integer :: isp
++    do isp=1,nspin
++      call wann_select(isp)
++      call bridge_frame(b,sr,ss,ids,layout,ksource)
++    enddo
++  end subroutine
++
++  subroutine bridge_frame(b,sr,ss,ids,layout,ksource)
+     complex(q),intent(in) :: b(:,:,:,:),sr(:,:,:,:),ss(:,:,:,:)
+     real(q),intent(in) :: ids(:,:),layout(:,:),ksource(:,:)
      complex(q),allocatable :: eye(:,:),retained(:,:)
      integer :: i,k,ir
-     if (.not.allocated(uref)) call vtutor%error('Missing Wannier checkpoint initialization')
+-    if (.not.allocated(uref)) call vtutor%error('Missing Wannier checkpoint initialization')
 -    if (size(b,4)/=1.or.any(layout/=1).or.size(b,1)/=nb.or.size(b,2)/=nb) call vtutor%error('Unsupported Wannier PAW bridge layout')
-+    if (size(b,4)/=nspin.or.any(layout/=1).or.size(b,1)/=nb.or.size(b,2)/=nb) call vtutor%error('Unsupported Wannier PAW bridge layout')
-     nk=size(b,3)
-     if (size(ksource,2)/=nk.or.any(ids<1).or.any(ids>nref).or.any(ids/=anint(ids))) call vtutor%error('Invalid Wannier endpoint mapping')
-     allocate(coeff(nb,nw,nk),href(nw,nw,nk),ksrc(3,nk),eye(nb,nb),retained(nw,nw))
-@@ -226,14 +231,14 @@ contains
-     do i=1,nb
+-    nk=size(b,3)
+-    if (size(ksource,2)/=nk.or.any(ids<1).or.any(ids>nref).or.any(ids/=anint(ids))) call vtutor%error('Invalid Wannier endpoint mapping')
+-    allocate(coeff(nb,nw,nk),href(nw,nw,nk),ksrc(3,nk),eye(nb,nb),retained(nw,nw))
+-    ksrc=ksource; eye=0
+-    do i=1,nb
++    if (.not.allocated(frame%uref)) call vtutor%error('Missing Wannier checkpoint initialization')
++    if (size(b,4)/=nspin.or.any(layout/=1).or.size(b,1)/=frame%nb.or.size(b,2)/=frame%nb) call vtutor%error('Unsupported Wannier PAW bridge layout')
++    frame%nk=size(b,3)
++    if (size(ksource,2)/=frame%nk.or.any(ids<1).or.any(ids>frame%nref).or.any(ids/=anint(ids))) call vtutor%error('Invalid Wannier endpoint mapping')
++    allocate(frame%coeff(frame%nb,frame%nw,frame%nk),frame%href(frame%nw,frame%nw,frame%nk),frame%ksrc(3,frame%nk),eye(frame%nb,frame%nb),retained(frame%nw,frame%nw))
++    frame%ksrc=ksource; eye=0
++    do i=1,frame%nb
        eye(i,i)=1
      enddo
 -    if (maxval(abs(sr(:,:,:,1)-spread(eye,3,nk)))>1e-8_q.or.maxval(abs(ss(:,:,:,1)-spread(eye,3,nk)))>1e-8_q) &
-+    if (maxval(abs(sr(:,:,:,channel)-spread(eye,3,nk)))>1e-8_q.or.maxval(abs(ss(:,:,:,channel)-spread(eye,3,nk)))>1e-8_q) &
++    if (maxval(abs(sr(:,:,:,channel)-spread(eye,3,frame%nk)))>1e-8_q.or.maxval(abs(ss(:,:,:,channel)-spread(eye,3,frame%nk)))>1e-8_q) &
        call vtutor%error('Nonorthonormal Wannier PAW endpoints')
-     do k=1,nk
+-    do k=1,nk
 -      ir=nint(ids(k,1))
-+      ir=nint(ids(k,channel))
-       if (maxval(abs(ksrc(:,k)-kref(:,ir)))>1e-9_q) call vtutor%error('Wannier source/reference representatives differ')
+-      if (maxval(abs(ksrc(:,k)-kref(:,ir)))>1e-9_q) call vtutor%error('Wannier source/reference representatives differ')
 -      coeff(:,:,k)=matmul(conjg(transpose(b(:,:,k,1))),uref(:,:,ir))
-+      coeff(:,:,k)=matmul(conjg(transpose(b(:,:,k,channel))),uref(:,:,ir))
-       retained=matmul(conjg(transpose(coeff(:,:,k))),coeff(:,:,k))-eye(:nw,:nw)
+-      retained=matmul(conjg(transpose(coeff(:,:,k))),coeff(:,:,k))-eye(:nw,:nw)
 -      if (maxval(abs(retained))>1e-7_q.or.maxval(abs(uref(:,:,ir)-matmul(b(:,:,k,1),coeff(:,:,k))))>1e-7_q) &
-+      if (maxval(abs(retained))>1e-7_q.or.maxval(abs(uref(:,:,ir)-matmul(b(:,:,k,channel),coeff(:,:,k))))>1e-7_q) &
++    do k=1,frame%nk
++      ir=nint(ids(k,channel))
++      if (maxval(abs(frame%ksrc(:,k)-frame%kref(:,ir)))>1e-9_q) call vtutor%error('Wannier source/reference representatives differ')
++      frame%coeff(:,:,k)=matmul(conjg(transpose(b(:,:,k,channel))),frame%uref(:,:,ir))
++      retained=matmul(conjg(transpose(frame%coeff(:,:,k))),frame%coeff(:,:,k))-eye(:frame%nw,:frame%nw)
++      if (maxval(abs(retained))>1e-7_q.or.maxval(abs(frame%uref(:,:,ir)-matmul(b(:,:,k,channel),frame%coeff(:,:,k))))>1e-7_q) &
          call vtutor%error('Wannier retained PAW subspace is incomplete')
-       href(:,:,k)=matmul(conjg(transpose(uref(:,:,ir))),uref(:,:,ir)*spread(eref(:,ir),2,nw))
+-      href(:,:,k)=matmul(conjg(transpose(uref(:,:,ir))),uref(:,:,ir)*spread(eref(:,ir),2,nw))
++      frame%href(:,:,k)=matmul(conjg(transpose(frame%uref(:,:,ir))),frame%uref(:,:,ir)*spread(frame%eref(:,ir),2,frame%nw))
      enddo
-@@ -296,11 +301,11 @@ contains
+   end subroutine
+ 
+@@ -294,43 +332,48 @@
+     integer(HID_T) :: space,data,plist
+     integer(HSIZE_T) :: dims(7),tile(7),udims(4)
      real(q),allocatable :: saved_u(:,:,:,:)
-     complex(q) :: h(nw,nw)
+-    complex(q) :: h(nw,nw)
++    complex(q) :: h(frame%nw,frame%nw)
      comm=communicator; nat=natoms
 -    if (size(energies,1)/=nb.or.size(energies,2)/=nk.or.size(energies,3)/=1) call vtutor%error('Wannier source band/k window differs')
-+    if (size(energies,1)/=nb.or.size(energies,2)/=nk.or.size(energies,3)/=nspin) call vtutor%error('Wannier source band/k window differs')
-     if (any(shape(kcoords)/=shape(ksrc))) call vtutor%error('Wannier source k shape differs')
-     if (maxval(abs(kcoords-ksrc))>1e-9_q) call vtutor%error('Wannier source k order differs')
-     do k=1,nk
+-    if (any(shape(kcoords)/=shape(ksrc))) call vtutor%error('Wannier source k shape differs')
+-    if (maxval(abs(kcoords-ksrc))>1e-9_q) call vtutor%error('Wannier source k order differs')
+-    do k=1,nk
 -      h=matmul(conjg(transpose(coeff(:,:,k))),coeff(:,:,k)*spread(real(energies(:,k,1),q),2,nw))
-+      h=matmul(conjg(transpose(coeff(:,:,k))),coeff(:,:,k)*spread(real(energies(:,k,channel),q),2,nw))
-       if (maxval(abs(h-href(:,:,k)))>1e-6_q) call vtutor%error('Wannier projected source Hamiltonian differs from reference')
+-      if (maxval(abs(h-href(:,:,k)))>1e-6_q) call vtutor%error('Wannier projected source Hamiltonian differs from reference')
++    if (size(energies,1)/=frame%nb.or.size(energies,2)/=frame%nk.or.size(energies,3)/=nspin) call vtutor%error('Wannier source band/k window differs')
++    if (any(shape(kcoords)/=shape(frame%ksrc))) call vtutor%error('Wannier source k shape differs')
++    if (maxval(abs(kcoords-frame%ksrc))>1e-9_q) call vtutor%error('Wannier source k order differs')
++    do k=1,frame%nk
++      h=matmul(conjg(transpose(frame%coeff(:,:,k))),frame%coeff(:,:,k)*spread(real(energies(:,k,channel),q),2,frame%nw))
++      if (maxval(abs(h-frame%href(:,:,k)))>1e-6_q) call vtutor%error('Wannier projected source Hamiltonian differs from reference')
      enddo
      nrounds=nlocal
-@@ -315,17 +320,25 @@ contains
-     allocate(seen(nk,nk)); seen=.false.
+ #ifdef MPI
+     call MPI_ALLREDUCE(nlocal,nrounds,1,MPI_INTEGER,MPI_MAX,comm%MPI_COMM,err)
+     call io_check(err,'MPI maximum batch count')
+ #endif
+-    allocate(sendbuf(2,nw,nw,3,nat))
++    allocate(sendbuf(2,frame%nw,frame%nw,3,nat))
+     ! Only the writer allocates one compact block per rank, never the full mesh tensor.
+-    allocate(recvbuf(2,nw,nw,3,nat,merge(comm%ncpu,1,comm%node_me==1)),received(2,comm%ncpu))
++    allocate(recvbuf(2,frame%nw,frame%nw,3,nat,merge(comm%ncpu,1,comm%node_me==1)),received(2,comm%ncpu))
+     if (comm%node_me/=1) return
+-    allocate(seen(nk,nk)); seen=.false.
++    allocate(seen(frame%nk,frame%nk)); seen=.false.
      call h5open_f(err); call hcheck(err)
-     call h5fcreate_f('wannelph.h5',H5F_ACC_EXCL_F,fid,err); call hcheck(err)
+-    call h5fcreate_f('wannelph.h5',H5F_ACC_EXCL_F,fid,err); call hcheck(err)
 -    call attr_string(fid,'schema','potential-wannier/wannelph/1')
-+    if(nspin==1) then
-+      call attr_string(fid,'schema','potential-wannier/wannelph/1')
-+    else
-+      call attr_string(fid,'schema','potential-wannier/wannelph-collinear/1')
++    if (channel==1) then
++      call h5fcreate_f('wannelph.h5',H5F_ACC_EXCL_F,file_id,err); call hcheck(err)
++      call attr_string(file_id,'schema','potential-wannier/wannelph/2')
++      fid=file_id
++      call ints('nspin',[nspin])
 +    endif
++    call h5gcreate_f(file_id,'spin_'//achar(48+channel),fid,err); call hcheck(err)
      call attr_string(fid,'physical_vertex','PW/ae')
      call attr_string(fid,'cartesian_phase','cell')
      call attr_string(fid,'general_hessian','unknown')
      call attr_string(fid,'ria_dw_approximation','vasp_pw_ae_ria')
-+    if(nspin==2) then
-+      call ints('collinear_spin',[channel,nspin])
-+      call attr_string(fid,'spin_reference',trim(seed))
-+    endif
-     call ints('dimensions',[nb,nw,nk,nat,comm%ncpu])
+-    call ints('dimensions',[nb,nw,nk,nat,comm%ncpu])
++    call ints('dimensions',[frame%nb,frame%nw,frame%nk,nat,comm%ncpu])
      call ints('capabilities',[1,1,0])
-     call real_matrix('kpoints_frac',ksrc)
-     call real_matrix('reference_kpoints_frac',kref)
-     call real_matrix('reference_energies_ev',eref)
+-    call real_matrix('kpoints_frac',ksrc)
+-    call real_matrix('reference_kpoints_frac',kref)
+-    call real_matrix('reference_energies_ev',eref)
 -    call real_matrix('source_energies_ev',real(energies(:,:,1),q))
+-    allocate(saved_u(2,nw,nb,nref))
+-    do k=1,nref
+-      do j=1,nw
+-        do i=1,nb
+-          saved_u(:,j,i,k)=[real(uref(i,j,k),q),aimag(uref(i,j,k))]
++    call real_matrix('kpoints_frac',frame%ksrc)
++    call real_matrix('reference_kpoints_frac',frame%kref)
++    call real_matrix('reference_energies_ev',frame%eref)
 +    call real_matrix('source_energies_ev',real(energies(:,:,channel),q))
-     allocate(saved_u(2,nw,nb,nref))
-     do k=1,nref
-       do j=1,nw
++    allocate(saved_u(2,frame%nw,frame%nb,frame%nref))
++    do k=1,frame%nref
++      do j=1,frame%nw
++        do i=1,frame%nb
++          saved_u(:,j,i,k)=[real(frame%uref(i,j,k),q),aimag(frame%uref(i,j,k))]
+         enddo
+       enddo
+     enddo
+@@ -340,7 +383,7 @@
+     call h5dwrite_f(data,H5T_NATIVE_DOUBLE,saved_u,udims,err); call hcheck(err)
+     call h5dclose_f(data,err); call hcheck(err)
+     call h5sclose_f(space,err); call hcheck(err)
+-    dims=[2,nw,nw,3,nat,nk,nk]; tile=[2,nw,nw,3,nat,1,1]
++    dims=[2,frame%nw,frame%nw,3,nat,frame%nk,frame%nk]; tile=[2,frame%nw,frame%nw,3,nat,1,1]
+     call h5screate_simple_f(7,dims,fspace,err); call hcheck(err)
+     call h5pcreate_f(H5P_DATASET_CREATE_F,plist,err); call hcheck(err)
+     call h5pset_chunk_f(plist,7,tile,err); call hcheck(err)
+@@ -355,15 +398,15 @@
+     integer,intent(in) :: bra,ket
+     complex(q),intent(in) :: g(:,:,:,:)
+     integer :: a,d,rank,err,pair(2),ob,ik
+-    complex(q) :: projected(nw,nw)
++    complex(q) :: projected(frame%nw,frame%nw)
+     integer(HSIZE_T) :: start(7),tile(7)
+     sendbuf=0; pair=[bra,ket]
+     if (ket>0) then
+-      if (any(shape(g)/=[nb,nb,3,nat])) call vtutor%error('Wannier physical PW vertex dimensions differ')
+-      if (min(bra,ket)<1.or.max(bra,ket)>nk) call vtutor%error('Invalid Wannier vertex endpoint')
++      if (any(shape(g)/=[frame%nb,frame%nb,3,nat])) call vtutor%error('Wannier physical PW vertex dimensions differ')
++      if (min(bra,ket)<1.or.max(bra,ket)>frame%nk) call vtutor%error('Invalid Wannier vertex endpoint')
+       do a=1,nat
+         do d=1,3
+-          projected=matmul(conjg(transpose(coeff(:,:,bra))),matmul(g(:,:,d,a),coeff(:,:,ket)))
++          projected=matmul(conjg(transpose(frame%coeff(:,:,bra))),matmul(g(:,:,d,a),frame%coeff(:,:,ket)))
+           if (.not.all(ieee_is_finite(real(projected,q))).or..not.all(ieee_is_finite(aimag(projected)))) &
+             call vtutor%error('Nonfinite Wannier vertex')
+           sendbuf(1,:,:,d,a)=real(projected,q); sendbuf(2,:,:,d,a)=aimag(projected)
+@@ -379,11 +422,11 @@
+     received(:,1)=pair; recvbuf(:,:,:,:,:,1)=sendbuf
+ #endif
+     if (comm%node_me/=1) return
+-    tile=[2,nw,nw,3,nat,1,1]
++    tile=[2,frame%nw,frame%nw,3,nat,1,1]
+     do rank=1,comm%ncpu
+       ob=received(1,rank); ik=received(2,rank)
+       if (ik==0) cycle
+-      if (min(ob,ik)<1.or.max(ob,ik)>nk) call vtutor%error('Invalid gathered Wannier endpoint')
++      if (min(ob,ik)<1.or.max(ob,ik)>frame%nk) call vtutor%error('Invalid gathered Wannier endpoint')
+       if (seen(ob,ik)) call vtutor%error('Duplicate Wannier k pair')
+       start=[0,0,0,0,0,ob-1,ik-1]
+       call h5sselect_hyperslab_f(fspace,H5S_SELECT_SET_F,start,tile,err); call hcheck(err)
+@@ -397,13 +440,16 @@
+     integer :: err
+     if (comm%node_me==1) then
+       if (.not.all(seen)) call vtutor%error('Incomplete Wannier export')
+-      call ints('complete',[nk,nk])
++      call ints('complete',[frame%nk,frame%nk])
+       call h5dclose_f(did,err); call hcheck(err)
+       call h5sclose_f(fspace,err); call hcheck(err)
+       call h5sclose_f(mspace,err); call hcheck(err)
+-      call h5fclose_f(fid,err); call hcheck(err)
++      call h5gclose_f(fid,err); call hcheck(err)
++      if (channel==nspin) then
++        call h5fclose_f(file_id,err); call hcheck(err)
++      endif
+       deallocate(seen)
+     endif
+-    deallocate(uref,eref,kref,coeff,href,ksrc,sendbuf,recvbuf,received)
++    deallocate(frame%uref,frame%eref,frame%kref,frame%coeff,frame%href,frame%ksrc,sendbuf,recvbuf,received)
+   end subroutine
+ end module elphon_wann_export

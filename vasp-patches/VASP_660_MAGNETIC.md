@@ -11,13 +11,7 @@ patch -p1 < /path/to/vasp-6.6.0-collinear-potential-grid.patch
 make DEPS=1 -j8 std
 ```
 
-Apply all four patches before compiling. The collinear Wannier patch adds an
-integer to the shared electron–phonon settings type in `elphon_base.F`.
-If applying it to a previously built tree, use the dependency-aware build
-above so every consumer recompiles against the updated module. A stale
-`elphon_mels_pw.o` can read the wrong contribution flags and segfault in
-`elphon_pot_get_dvdu_prim_sr` at the first matrix element, even when the
-producer calculations and Wannierization completed successfully.
+Apply all four patches before compiling.
 
 ## Equilibrium reference
 
@@ -46,11 +40,7 @@ checkpoints. The equilibrium SOI export supplies no displacement derivative of S
 
 ## Cartesian EPC
 
-Prepare a matching magnetic displacement potential with phelel. Use two
-separate export directories containing the same equilibrium WAVECAR, CHGCAR,
-primitive POSCAR, POTCAR, phelel_params.hdf5, KPOINTS and KPOINTS_ELPH. In each
-directory supply the selected spin's chk, eig, hr and wsvec files under its
-original numbered seed. Use the scalar exporter's full-band and commensurate
+Prepare a matching magnetic displacement potential with phelel. Use one directory with both numbered Wannier seeds, the common equilibrium restart files, primitive POSCAR and displacement potential. Use the scalar exporter's full-band and commensurate
 endpoint-mesh settings. In particular, preserve the loaded equilibrium gauge
 and diagonalize the dense endpoints.
 
@@ -71,25 +61,10 @@ ELPH_RUN = T
 ELPH_DRIVER = MELS
 ELPH_MELS = wann
 ELPH_MELS_KIND = ae
-ELPH_WANN_SPIN = 1
 ```
 
 Set `ELPH_KPAR` to the number of MPI ranks and specify the full EPC band
-window. Use `ELPH_WANN_SPIN=2` in the second directory. Each run writes
-`wannelph.h5` and the PAW endpoint bridge in `vaspout.h5`. Keep these paired.
-The Cartesian tensor is complex in eV/Angstrom. Each rank participates in the
-original exporter collectives. The spin selector chooses the potential vertex,
-checkpoint, PAW bridge and electronic energies for the same spin.
-
-Magnetic files have schema `potential-wannier/wannelph-collinear/1`,
-`collinear_spin=[channel,2]`, and a `spin_reference` attribute. Legacy
-ISPIN=1 retains the original scalar schema. The Python `CollinearWannierEPC`
-loader now pairs the two magnetic channels and is accepted by
-`System_w90.fromEPCReference` and `VaspWannierEPC`. Observable vertices still
-need their usual validation. Do not apply a factor of two to either spin file.
-The [Fe band-check tutorial](../docs/tutorial_fe_epc/README.md) supplies inputs,
-commands and reference outputs, including the unresolved discrepancy found
-when recollecting the derivative potential from the surviving producer files.
+window. One MPI invocation writes `wannelph.h5` with schema `potential-wannier/wannelph/2`. Each of the `nspin` spin groups holds its own reference frame, `cartesian` tensor and completion marker. The scalar calculation uses the unnumbered seed and writes `spin_1`. See the [Fe tutorial](../docs/tutorial_fe_epc/README.md) for the paired band comparison.
 
 ## bcc Fe validation
 
