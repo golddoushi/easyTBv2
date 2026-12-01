@@ -19,7 +19,7 @@ See `vasp-patches/VASP_660_MAGNETIC.md` for the exporter contract. Do not apply 
 
 ## 1. Files, programs, and benchmark geometry
 
-Copy the prepared inputs from `template/` to a fresh working directory. The unified exporter uses `template/epc/`.
+Copy the prepared inputs from `template/` to a fresh working directory.
 
 POTCAR, VASP binaries, WAVECAR, CHGCAR, and the large HDF5 sources are not redistributed here. Their existing server locations appear below. Use your licensed Fe PAW dataset consistently in every stage. The reference used `PAW_PBE Fe 06Sep2000`, with 8 valence electrons, not Fe_pv or Fe_sv.
 
@@ -28,12 +28,12 @@ Set these paths once, changing `REPO` to your checkout:
 ```bash
 export REPO=/absolute/path/to/eazyTBv2
 export TUTORIAL="$REPO/docs/tutorial_fe_epc"
-export WORK=/home/codex/fe_epc_tutorial
-export PY=/home/codex/soft/python312/bin/python3
-export PHELEL=/home/codex/soft/python312/bin/phelel
-export W90=/home/codex/soft/wannier90-3.1.0/wannier90.x
+export WORK=/path/to/work/directory
+export PY=/absolute/path/to/python312/bin/python3
+export PHELEL=/absolute/path/to/python312/bin/phelel
+export W90=/absolute/path/to/wannier90-3.1.0/wannier90.x
 export VASP=/absolute/path/to/patched/vasp_std
-export POTCAR=/home/codex/vaspwork/SpinOrbitalHall/input_files/POTCAR.Fe
+export POTCAR=/absolute/path/to/licensed/POTCAR/of/Fe/POTCAR
 
 # Path of epc potential, which will be filled in section 5
 export EPC="$WORK/epc"
@@ -41,7 +41,7 @@ export WANNIER="$WORK/wannier"
 export PHONONS="$WORK/potential/phelel_params.hdf5"
 
 source /opt/intel/oneapi/setvars.sh >/dev/null
-export LD_LIBRARY_PATH=/home/codex/soft/hdf5/lib:${LD_LIBRARY_PATH:-}
+export LD_LIBRARY_PATH=/absolute/path/to/hdf5/lib:${LD_LIBRARY_PATH:-}
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 set -euo pipefail
 
@@ -57,7 +57,6 @@ Start with an empty `WORK`. The commands below link the licensed POTCAR into eac
 | `scf_supercells/{base,L+0.0025,L+0.005,L+0.010}/` | Two-atom SCFs and Cartesian displacement files in Å |
 | `bands/supercells/{base,L+0.0025,L+0.005,L+0.010}/` | Fixed-density DFT path inputs for the same four geometries |
 | `bands/supercells/KPOINTS` | The 61 supercell momenta for DFT and EPC |
-| `K_compare.dat` | Single folding point for the doublet check |
 
 The primitive lattice rows are
 
