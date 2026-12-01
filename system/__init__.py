@@ -1243,6 +1243,9 @@ class System:
             if True, then the RHam, RRHam, RRRHam will not be built for supercell model
             the velocity related computations are then nonavailable.
             use this only for the computations on energy spectra, such as the surface states,
+        cell_hoppings : callable, optional
+            Given the ordered primitive cell origins, return corrections in eV
+            keyed by primitive R, with axes (origin, row orbital, column orbital).
         """
         if self.verbose: print(f"\n--- Shifting Origin along Direction {surfaceDir} ---")
         invLattice = np.linalg.inv(self.lattice)
@@ -1339,7 +1342,7 @@ class System:
 
         if self.verbose: showElapsedTime(extraInfo=f"--- canonical origined model constructed successfully ---\n")
 
-    def make_supercell(self, Tmatrix, omitRHam=False, *, additional_operators=None):
+    def make_supercell(self, Tmatrix, omitRHam=False, *, additional_operators=None, cell_hoppings=None):
         """
         Construct a supercell model directly from the primitive model.
         
@@ -1376,11 +1379,12 @@ class System:
         if self.verbose: print(f"Supercell volume ratio: {Nsc}")
         
         # 1. Find internal cells (primitive cell origins located inside the supercell)
-        Rmax = np.max(np.abs(T)) * 2 + 2
+        lower = np.minimum(T, 0).sum(axis=0)
+        upper = np.maximum(T, 0).sum(axis=0)
         internal_cells = []
-        for i in range(-Rmax, Rmax + 1):
-            for j in range(-Rmax, Rmax + 1):
-                for k in range(-Rmax, Rmax + 1):
+        for i in range(lower[0], upper[0]+1):
+            for j in range(lower[1], upper[1]+1):
+                for k in range(lower[2], upper[2]+1):
                     c = np.array([i, j, k])
                     f = c @ invT
                     # Check if fractional coordinate is inside the [0, 1) region
@@ -1389,11 +1393,7 @@ class System:
         
         assert len(internal_cells) == Nsc, f"Found {len(internal_cells)} internal cells, expected {Nsc}"
         
-        def get_internal_cell_index(c_target):
-            for idx, c in enumerate(internal_cells):
-                if np.allclose(c, c_target):
-                    return idx
-            return -1
+        cell_index = {tuple(c): idx for idx,c in enumerate(internal_cells)}
             
         # 2. Update structural information and orbital projections
         new_posinfo = {
@@ -1483,7 +1483,13 @@ class System:
         has_energy = getattr(self, "energy_R", None) is not None
         
         if self.verbose: print(f"Folding {self.nRvec} primitive bonds into supercell grid...")
-        for iR, R_pc in enumerate(self.iRvec):
+        corrections = {} if cell_hoppings is None else cell_hoppings(np.asarray(internal_cells))
+        vectors = list(map(tuple, self.iRvec))
+        original_count = len(vectors)
+        vectors.extend(sorted(corrections.keys() - set(vectors)))
+        for iR, vector in enumerate(vectors):
+            R_pc = np.asarray(vector)
+            change = corrections.get(vector)
             for icell1, c1 in enumerate(internal_cells):
                 # The spatial shift target cell in primitive coordinates
                 target_cell_pc = c1 + R_pc
@@ -1493,8 +1499,7 @@ class System:
                 R_sc = np.floor(frac_target + 1e-6).astype(int)
                 c2 = np.round(target_cell_pc - R_sc @ T).astype(int)
                 
-                icell2 = get_internal_cell_index(c2)
-                assert icell2 != -1, "Target internal cell lost during folding!"
+                icell2 = cell_index[tuple(c2)]
                 
                 R_sc_tuple = tuple(R_sc)
                 if R_sc_tuple not in new_ham_dict:
@@ -1506,6 +1511,11 @@ class System:
                         
                 # Map matrices. We use += to correctly fold multiple primitive hoppings 
                 # into the same supercell bond (e.g. self-interaction within the supercell)
+                if change is not None:
+                    block = np.ix_(orb_map[:, icell1], orb_map[:, icell2])
+                    new_ham_dict[R_sc_tuple][block] += change[icell1]
+                if iR >= original_count:
+                    continue
                 for i_pc in range(norbs_pc):
                     for j_pc in range(norbs_pc):
                         I_sc = orb_map[i_pc, icell1]
