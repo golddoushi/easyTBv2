@@ -1191,9 +1191,16 @@ def solveBandStructure(param):
         orbital_eig = calc.orbital_eig.real
     else:
         calc=EnergyOnPath(model=param['model'], kpath=param['kpath'], verbose=param['verbose'])
+    spin_bands = None
+    if param.get('collinear bands'):
+        n = calc.model.norbs // 2
+        h = calc.ham_K_W
+        spin_bands = np.stack([np.linalg.eigvalsh(h[:,:n,:n]),
+                               np.linalg.eigvalsh(h[:,n:,n:])], axis=-1)
     return {
         'indices': param['indices'],
         'energies': calc.energies,
+        'collinear_bands': spin_bands,
         'spin_eig': spin_eig,
         'orbital_eig': orbital_eig,
         'spinOrbital_eig': spinOrbital_eig,

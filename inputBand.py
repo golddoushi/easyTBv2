@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from task import BZLineTask
 from task import solveSurfaceSpectraTask, solveBandStructure
-from modelSetting import setModel, setToymodel, setWannierModel
+from modelSetting import setModel, setToymodel, setWannierModel, setDisplacedSupercell
 
 def run_bandstructure(model,mainDir,options):
     out=Path(mainDir,options.subdir)
@@ -22,14 +22,21 @@ def run_bandstructure(model,mainDir,options):
     spin_proj, orbital_proj, soc_proj = options.spin, options.orbital, options.soc
     if soc_proj: spin_proj, orbital_proj = True, True
 
+    paired = options.compare and model.ispin == 2 and getattr(model, 'spinSeparated', False)
+    if paired:
+        n = model.norbs // 2
+        if options.dft_spin or model.overlap or np.max(abs(model.ham_R[:,:n,n:])) > 1e-12:
+            raise ValueError('Paired comparison requires independent orthogonal spin blocks and both DFT columns')
     calc=BZLineTask(model, solveBandStructure, KPOINTS=options.kpoints or str(Path(mainDir)/"KPOINTS"), ncores=options.workers,
-                   args={"spin proj":spin_proj, "orbital proj":orbital_proj, "degen":1e-2},
+                   args={"collinear bands":paired, "spin proj":spin_proj, "orbital proj":orbital_proj, "degen":1e-2},
                    )
     energies=np.zeros((calc.nkpt,model.norbs),dtype=float)
     if spin_proj: spin_eig=np.zeros((calc.nkpt,3,model.norbs),dtype=float)
     if orbital_proj: orbital_eig = np.zeros((calc.nkpt,3,model.norbs),dtype=float)
     if soc_proj: spinOrbital_eig = np.zeros((calc.nkpt,model.norbs),dtype=float)
+    channels = np.empty((calc.nkpt,n,2)) if paired else None
     for result in calc.results:
+        if paired: channels[result['indices']] = result['collinear_bands']
         energies[result['indices']]   =result['energies']
         if spin_proj: spin_eig[result['indices']]   =np.diagonal(result['spin_eig'],axis1=-2,axis2=-1)
         if orbital_proj: orbital_eig[result['indices']]=np.diagonal(result['orbital_eig'],axis1=-2,axis2=-1)
@@ -48,7 +55,7 @@ def run_bandstructure(model,mainDir,options):
                 if soc_proj: fout.write(f"{spinOrbital_eig[ik,iband]:15.6E}")
                 fout.write("\n")
             fout.write("\n")
-    return calc.kpath, energies
+    return calc.kpath, energies, channels
 
 def compare_bands(out,k,energies,reference,emax,channel):
     import csv,json
@@ -106,28 +113,56 @@ def main():
     p.add_argument('--workers',type=int,default=8)
     p.add_argument('--seeds', '--seed', nargs='+', type=Path, help='One scalar seed or two collinear seed paths, up then down')
     p.add_argument('--soi',type=Path,help='Include SOC from this file for paired seeds')
+    
+    p.add_argument('--supercell', type=int, nargs='+', help='Three repeats or nine row-major integers')
+    p.add_argument('--displacements', type=Path, help='Cartesian Angstrom rows, cell-major then primitive atom')
+    epc = p.add_mutually_exclusive_group()
+    epc.add_argument('--cartesian-epc', type=Path, help='Unified wannelph.h5 or its directory')
+    epc.add_argument('--ssh-epc', type=Path, nargs='+', help='Fitted SSH .npz files in seed order')
     p.add_argument('--kpoints',type=Path,help='Explicit reciprocal VASP KPOINTS')
     p.add_argument('--eigenval',type=Path)
     p.add_argument('--dft-spin',choices=('up','down'),help='DFT column for comparison to a single collinear seed')
     p.add_argument('--compare',action='store_true')
     p.add_argument('--compare-max-ev',type=float,default=np.inf)
     options=p.parse_args()
+    if options.displacements or options.cartesian_epc or options.ssh_epc:
+        if not (options.supercell and options.displacements and (options.cartesian_epc or options.ssh_epc)):
+            p.error('Supply --supercell, --displacements, and one EPC source together')
     if options.seeds and len(options.seeds)>2: p.error('Supply one or two seeds')
     if options.soi and len(options.seeds or [])!=2: p.error('--soi requires two collinear seeds')
     if options.compare and not options.eigenval: p.error('--compare requires --eigenval')
     if options.kpoints and not options.kpoints.read_text().splitlines()[2].lower().startswith('r'):
         p.error('--kpoints requires an explicit reciprocal list')
+    
+    # select the route to construct (primitive) model
     if options.seeds:
         model, mainDir = setWannierModel(options.seeds, options.soi)
+    elif options.model=="configured":
+        model, mainDir = setModel()
     else:
-        model, mainDir = setModel() if options.model=="configured" else setToymodel(options.model)
-    k,energy=run_bandstructure(model,mainDir,options)
+        model, mainDir = setToymodel(options.model)
+
+    # construct supercell model
+    if options.supercell:
+        model, mainDir = setDisplacedSupercell(model, options.supercell, options.displacements,
+                                              cartesian=options.cartesian_epc, ssh=options.ssh_epc)
+    
+    k,energy,channels=run_bandstructure(model,mainDir,options)
+
+    # this line uses mainDir only when options.subdir is relative. An absolute right-hand path replaces the base path.
     out=Path(mainDir)/options.subdir
-    if options.eigenval:
+    if options.supercell:
+        data = dict(k_frac=k, energy_eV=energy)
+        if channels is not None: data["collinear_energy_eV"] = channels
+        if options.displacements:
+            data['real_space_hermiticity_residual_eV'] = model.real_space_hermiticity_residual_ev
+        np.savez_compressed(out/'bands.npz', **data)
+    
+    if options.compare:
         from fileio import EIGENVAL
         ref=EIGENVAL(options.eigenval)
         np.savez_compressed(out/'dft_bands.npz',k_frac=ref.kpoints,energy_eV=ref.energies)
-        if options.compare: compare_bands(out,k,energy[:,:,None],ref,options.compare_max_ev,options.dft_spin)
+        compare_bands(out,k,channels if channels is not None else energy[:,:,None],ref,options.compare_max_ev,options.dft_spin)
 
 
 if __name__=='__main__':
