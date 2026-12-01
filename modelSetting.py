@@ -4,7 +4,7 @@ from system import System_omx, System_w90, System_tb
 from fileio import DOSCAR
 
 def setWannierModel(seeds, soi=None):
-    """Initialize one scalar seed or a pair of collinear checkpoints in up/down order."""
+    """Initialize one scalar or spinor seed, or a pair of collinear checkpoints in up/down order."""
     from pathlib import Path
     from fileio import W90WIN
     if isinstance(seeds, (str, Path)):
@@ -13,18 +13,55 @@ def setWannierModel(seeds, soi=None):
     if len(paths) not in (1, 2) or (soi and len(paths) != 2):
         raise ValueError('Supply one scalar seed or two collinear seeds for optional SOI')
     wins = [W90WIN(str(path)+'.win') for path in paths]
-    if any(win.spinors or win.projections != wins[0].projections for win in wins):
+    if len(paths) == 2 and any(win.spinors or win.projections != wins[0].projections for win in wins):
         raise ValueError('Expected scalar seeds with matching shell projections')
     paired = len(paths) == 2
+    spin_channels = [{'up': 1, 'down': 2}.get(w.spin_channel) for w in wins]
+    if paired and any(s not in (None,i) for i,s in enumerate(spin_channels,1)):
+        raise ValueError('Paired Wannier seeds must be ordered up then down')
     directory = str(paths[0].parent)
     model = System_w90(directory, hamR=paths[0].name, projections=wins[0].projections,
-                       getAA=False, ispin=len(paths), spinSeparated=paired,
+                       getAA=False, ispin=2 if paired or wins[0].spinors else 1, spinSeparated=paired,
                        spinSeeds=list(map(str, paths)) if paired else None)
-    if not paired and wins[0].spin_channel:
-        model.spin[2] = (1 if wins[0].spin_channel == 'up' else -1)*np.eye(model.norbs)
     if soi:
         model.includeSOCFromSOI(str(Path(soi).resolve()))
     return model, directory
+
+def setDisplacedSupercell(model, supercell, displacements=None, *, epc_model=None,
+                         cartesian=None, ssh=None):
+    """Return an independent band model and the primitive model's working directory.
+
+    Displacements are Cartesian Angstrom rows in internal-cell then POSCAR atom
+    order. Three repeats or nine row-major integers specify the supercell.
+    Omit the EPC and displacements together for equilibrium band folding.
+    """
+    from copy import deepcopy
+    from pathlib import Path
+    from elph import SSHModelEPC, VaspWannierCartesianEPC
+    matrix = np.asarray(supercell)
+    if matrix.shape == (3,):
+        matrix = np.diag(matrix)
+    elif matrix.shape == (9,):
+        matrix = matrix.reshape(3, 3)
+    if matrix.shape != (3, 3) or matrix.dtype.kind not in 'iu' or np.linalg.det(matrix) <= 0:
+        raise ValueError('Expected a positive-volume integer supercell matrix')
+    sources = sum(s is not None for s in (cartesian, ssh, epc_model))
+    if sources > 1 or bool(sources) != (displacements is not None):
+        raise ValueError('A distortion requires one EPC model and a displacement array or file')
+    if cartesian is not None:
+        epc_model = VaspWannierCartesianEPC(model, cartesian)
+    if ssh is not None:
+        epc_model = SSHModelEPC.from_bond_files(model, ssh)
+    if epc_model is None:
+        result = deepcopy(model)
+        result.make_supercell(matrix, omitRHam=True)
+    else:
+        if epc_model.electronic_model is not model:
+            raise ValueError('EPC and supercell must share the same equilibrium model')
+        if isinstance(displacements, (str, Path)):
+            displacements = np.loadtxt(displacements, ndmin=2)
+        result = epc_model.displacedSupercell(matrix, displacements)
+    return result, model.mainDir
 
 def setModel():
     paramReader.readGlobalConst()
