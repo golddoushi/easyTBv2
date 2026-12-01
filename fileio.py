@@ -4,6 +4,7 @@ import paramReader as param
 import numpy as np
 import fortio, scipy.io, h5py
 import warnings
+import hashlib
 
 global version
 version='0.2'
@@ -1582,6 +1583,14 @@ class W90CHK:
         del u_matrix, m_matrix
         print(f"self.v_matrix: {len(self.v_matrix)} k points, {self.num_wann} Wannier orbitals")
 
+    @property
+    def id(self):
+            """Fingerprint the orbital gauge and source momentum order for fitted bond files."""
+            digest = hashlib.sha256()
+            for array in (self.kpt_list, self.win_min, self.win_max, *self.v_matrix):
+                digest.update(np.ascontiguousarray(array).tobytes())
+            return digest.hexdigest()
+
 class ElectronSelfEnergy:
     """Read VASP electron-phonon self energies from ``vaspout.h5``.
 
@@ -1874,3 +1883,69 @@ class EIGENVAL:
                     if len(row) != 1+2*self.nspin or int(row[0]) != ib+1:
                         raise ValueError('Invalid EIGENVAL band row')
                     self.energies[ik, ib] = row[1:1+self.nspin]
+
+def _wannelph_attribute(group, key):
+    value = group.attrs[key]
+    return value.decode().strip() if isinstance(value, bytes) else value
+
+class WannelphH5:
+    """Read one completed Cartesian export in its supplied Wannier checkpoint frame."""
+    def __init__(self, filename, chk:W90CHK, nat:int, energies, spin=None):
+        from pathlib import Path
+        self.path = Path(filename).resolve()
+        if self.path.is_dir():
+            self.path = self.path/'wannelph.h5'
+        self.nw = chk.num_wann
+        gauge = np.zeros((chk.num_kpts, chk.num_bands, self.nw), complex)
+        for i, v in enumerate(chk.v_matrix):
+            gauge[i, chk.win_min[i]:chk.win_max[i]] = v.T
+        with h5py.File(self.path) as root:
+            if _wannelph_attribute(root, 'schema') != 'potential-wannier/wannelph/2':
+                raise ValueError('Expected unified wannelph/2 export')
+            self.nspin = int(root['nspin'][0])
+            if self.nspin not in (1, 2):
+                raise ValueError('Invalid number of spin channels')
+            matches = []
+            for index in range(1, self.nspin + 1):
+                group = root[f'spin_{index}']
+                nk = len(group['kpoints_frac'])
+                if 'complete' not in group or not np.array_equal(group['complete'][:], [nk,nk]):
+                    raise ValueError('Incomplete spin channel')
+                if spin is not None and spin != index:
+                    continue
+                ref = group['reference_u']
+                if ref.shape != gauge.shape + (2,):
+                    continue
+                rotation = ref[:]
+                reference = group['reference_energies_ev'][:]
+                points = group['reference_kpoints_frac'][:]
+                if (np.allclose(rotation[...,0]+1j*rotation[...,1], gauge, rtol=0, atol=1e-10)
+                        and reference.shape == energies.shape
+                        and np.allclose(reference, energies, rtol=0, atol=2e-6)
+                        and points.shape == chk.kpt_list.shape
+                        and np.allclose(points, chk.kpt_list, rtol=0, atol=1e-9)):
+                    matches.append(index)
+            if len(matches) != 1:
+                raise ValueError('Expected one matching spin group for the supplied checkpoint and eigenvalues')
+            self.spin = matches[0]
+            self.group = f'spin_{self.spin}'
+            f = root[self.group]
+            ds = f['cartesian']
+            self.k = f['kpoints_frac'][:]
+            nk = len(self.k)
+            if self.k.shape != (nk,3) or not nk or not np.isfinite(self.k).all():
+                raise ValueError('Invalid export momentum list')
+            if (_wannelph_attribute(ds,'axes') != 'ket_k,bra_k,atom,xyz,ket_wannier,bra_wannier,real_imag'
+                    or _wannelph_attribute(ds,'units') != 'eV/Angstrom' or _wannelph_attribute(f,'cartesian_phase') != 'cell'
+                    or _wannelph_attribute(f,'physical_vertex') != 'PW/ae'
+                    or ds.shape != (nk,nk,nat,3,self.nw,self.nw,2)
+                    or not np.array_equal(f['complete'][:], [nk,nk])):
+                raise ValueError('Incomplete or incompatible Cartesian EPC export')
+
+    def vertices(self, endpoints=None):
+        """Yield one complex bra-by-ket block per ket, or all bras for each ket."""
+        with h5py.File(self.path) as stream:
+            dataset = stream[self.group]['cartesian']
+            for ket in range(len(self.k)):
+                raw = dataset[ket] if endpoints is None else dataset[ket, endpoints[ket]]
+                yield (raw[...,0] + 1j*raw[...,1]).swapaxes(-1,-2)
