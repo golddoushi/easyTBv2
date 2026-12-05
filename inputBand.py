@@ -115,8 +115,8 @@ def main():
     p.add_argument('--soi',type=Path,help='Include SOC from this file for paired seeds')
     
     p.add_argument('--supercell', type=int, nargs='+', help='Three repeats or nine row-major integers')
-    p.add_argument('--g', type=float, help='Two-site chain linear coupling multiplier')
-    p.add_argument('--K', type=float, help='Two-site chain quadratic coupling multiplier')
+    p.add_argument('--g', type=float, default=1., help='Two-site chain linear coupling multiplier, not used for other models')
+    p.add_argument('--K', type=float, default=1., help='Two-site chain quadratic coupling multiplier, not used for other models')
     p.add_argument('--displacements', type=Path, help='Cartesian Angstrom rows, cell-major then primitive atom')
     epc = p.add_mutually_exclusive_group()
     epc.add_argument('--cartesian-epc', type=Path, help='Unified wannelph.h5 or its directory')
@@ -129,8 +129,6 @@ def main():
     p.add_argument('--compare-max-ev',type=float,default=np.inf)
     options=p.parse_args()
     chain = options.model == "chain_2sites" and not options.seeds and not (options.cartesian_epc or options.ssh_epc)
-    if (options.g is not None or options.K is not None) and not chain:
-        p.error("--g and --K apply to the two-site chain fixture")
     if options.ssh_beta and not options.ssh_epc:
         p.error('--ssh-beta requires --ssh-epc')
     if options.displacements or options.cartesian_epc or options.ssh_epc:
@@ -144,9 +142,7 @@ def main():
     
     # select the route to construct (primitive) model
     if chain:
-        model, mainDir = setFrozenChain(options.supercell or (1,1,1), options.displacements,
-                                        g=1. if options.g is None else options.g,
-                                        K=1. if options.K is None else options.K, omitRHam=True)
+        model, mainDir = setFrozenChain(options.supercell or (1,1,1), options.displacements, options.g, options.K, omitRHam=True)
     elif options.seeds:
         model, mainDir = setWannierModel(options.seeds, options.soi)
     elif options.model=="configured":

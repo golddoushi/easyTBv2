@@ -8,21 +8,27 @@ Each supplied file contains four Cartesian displacement rows in Å, ordered A0, 
 T=docs/tutorial_chain_frozen_ift
 OUT="$PWD/mcalc/chain_2sites/file_sweep"
 for u in 0.000 0.001 0.030 0.100; do
-    python inputIFT.py --model chain_2sites --supercell 2 1 1 --displacements "$T/u_$u.dat" \
-        --compare-couplings --omega .8 1.047624759981515 1.3 --grid 256 1 1 \
-        --workers 2 --subdir "$OUT/$u/ift"
+    for route in geometry linear quadratic full; do
+        g=0; K=0
+        case "$route" in linear|full) g=1;; esac
+        case "$route" in quadratic|full) K=1;; esac
+        python inputIFT.py --model chain_2sites --supercell 2 1 1 --displacements "$T/u_$u.dat" \
+            --g "$g" --K "$K" --omega .8 1.047624759981515 1.3 --grid 256 1 1 \
+            --workers 2 --subdir "$OUT/$u/ift/$route"
+    done
 done
+python "$T/ift_shifts.py" "$OUT"
 ```
 
 `setFrozenChain` starts from the equilibrium two-site Hamiltonian. Each hopping receives `g*alpha*s + K*beta*s²/2`, where `s` is the projected bond stretch in Å. Both dimensionless factors default to 1. The file `epc_hr.dat` supplies the intracell and intercell slopes (0.45 and 0.35 eV/Å), and `epc2_hr.dat` independently supplies the illustrative curvature (1 eV/Å² on both bonds). All four controls move the orbital centers and update the optical operators consistently. The fixture's exchange and Rashba matrix elements stay fixed.
 
 The computation uses `BZGridTask` and `solveIFTorque_LG_DM` with the full covariant derivative, spin exchange torque and a constant linewidth of 0.06582 eV. The default chemical potential is at the model Fermi energy. The same entry accepts `--model configured` to run a model from `setModel()`, with a user-selected three-dimensional grid and no chain options.
 
-The output directory is relative to the model directory unless an absolute path is supplied. The CSV lists the complex susceptibility for one geometry by route, chemical potential, photon energy, two drive directions and torque axis. The `chi_IFT` array in `ift.npz` uses the same axis order. Its units are μB eV/(V/Å)² per modeled cell. Divide by the number of primitive cells for results per primitive cell.
+The output directory is relative to the model directory unless an absolute path is supplied. The CSV lists the complex susceptibility for one geometry and coupling setting by chemical potential, photon energy, two drive directions and torque axis. The `chi_IFT` array in `ift.npz` uses the same axis order. Its units are μB eV/(V/Å)² per modeled cell. Divide by the number of primitive cells for results per primitive cell.
 
 At fixed geometry the `geometry`, `linear`, `quadratic` and `full` routes use the coupling pairs (0,0), (g,0), (0,K) and (g,K). Take `linear − geometry` to isolate the effect of linear hopping modulation. Take `full − linear` to measure the additional effect of curvature when the linear coupling is already active. These are differences between susceptibility tensors.
 
-For x-polarized light at 1.047625 eV, the following percentages use the norm of the difference in the three-component real xx torque vector divided by the equilibrium vector norm.
+The helper writes `ift_shifts.csv` with percentages for each displacement, chemical potential and photon energy. For x-polarized light at 1.047625 eV, the following percentages use the norm of the difference in the three-component real xx torque vector divided by the equilibrium vector norm.
 
 | B displacement magnitude (Å) | Linear minus geometry | Full minus linear | Full minus equilibrium |
 |---:|---:|---:|---:|
