@@ -1,4 +1,5 @@
 """Length-gauge optical spin exchange torque of a configured model or frozen SSH chain."""
+import sys
 import argparse
 import csv
 from pathlib import Path
@@ -22,7 +23,8 @@ def calculate(model, grid, args):
     params = {"fermi": model.fermi + np.asarray(args.mu), "omega": args.omega,
               "eta": args.eta, "mag type": "spin", "full covariant derivative": True,
               "collisionSpecification": CollisionSpecification("crta", constantLinewidth=args.eta)}
-    job = BZGridTask(model, torque_tensor, params, grid, ncores=args.workers, parallelBackend="thread")
+    job = BZGridTask(model, torque_tensor, params, grid, ncores=args.workers, 
+                     parallelBackend="thread" if sys.platform=="win32" else "process")
     return np.mean(job.results, axis=0)
 
 
@@ -37,7 +39,7 @@ def main():
     parser.add_argument("--mu", type=float, nargs="+", default=[0.], help="Offsets from model Fermi energy in eV")
     parser.add_argument("--eta", type=float, default=.06582, help="CRTA linewidth in eV")
     parser.add_argument("--grid", type=int, nargs=3, help="BZ sampling in the selected cell")
-    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--subdir", type=Path, default=Path("IFT"))
     args = parser.parse_args()
     chain = args.model == "chain_2sites"
