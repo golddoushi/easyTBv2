@@ -81,44 +81,9 @@ beta in eV/Angstrom^2, to test a nonzero Debye-Waller contribution. It does not
 add the transverse curvature of an exact bond-length law. Rashba strengths,
 Rashba bond directions, and exchange are held at their equilibrium values.
 
-Both coupling files use the existing `readFullHrDat` reader:
+The scalar Rashba file uses the two spatial orbitals. The SSH alpha and beta files use the electronic Hamiltonian's orbital order. For this four-band spinor example, each SSH file has four orbitals and 16 matrix entries per translation. The example puts the same slopes in the two diagonal spin blocks; a full matrix can also specify spin mixing. Use unit degeneracies and reciprocal Hermitian blocks on the Hamiltonian's translation grid.
 
-```text
-descriptive title
-2
-number of R blocks
-1 1 ... one unit degeneracy per R block
-Rx Ry Rz i j real_strength imaginary_strength
-...
-```
-
-There are **two spatial indices**, not four spinor indices. Supply all four
-matrix entries per R block, including zeros. The imaginary strengths must
-vanish. Supply reciprocal bonds: `strength(R)[i,j]=strength(-R)[j,i]`.
-Nonzero coefficients on zero-length/onsite bonds are rejected. The code does
-not invent Hermitian partners or double-count them.
-
-Use unit degeneracies. `readFullHrDat` now returns the Wigner-Seitz factors as
-`Ndegen` but keeps `ham_R` as the raw file entries for compatibility; it does
-not divide by those factors implicitly. The model coupling methods request its
-unit-degeneracy validation explicitly.
-R blocks may be reordered or be a subset of the Hamiltonian's `iRvec`.
-Any supplied translation outside that grid raises `ValueError`, including
-zero-valued blocks. EPC coefficients must also act on existing Hamiltonian
-bonds: at least one spin component of that spatial bond must be nonzero.
-Incompatible files leave the Hamiltonian, grid, and attached EPC unchanged.
-
-The two spatial indices above are specific to the four-band example. Models
-with several s orbitals on each atom use `norbs/2` spatial indices in these
-files. `System.iorb2iatomMap[iorb]` stores the zero-based atom index of each
-basis orbital, including spin partners. `System_tb`, `System_omx`, and
-`System_w90` populate it during their existing orbital-center initialization
-loops; supercell construction remaps it with the orbital indices. SSH EPC
-uses this registered map and keeps an equilibrium copy. It does not prescribe
-an orbital count per atom. Bond positions come directly from
-`rList`, and orbitals assigned to the same atom share that atom's displacement.
-Spin partners must have the same atom and center. This remains a scalar bond
-model; orbital-dependent angular hopping laws are not implemented.
+For a collinear model, supply separate up and down HR files for each derivative. A scalar model uses one file for each derivative. The unit bond vector is determined by the equilibrium ionic positions of the atoms in `iorb2iatomMap` and the destination cell translation. Orbitals on the same ion move together.
 
 ## Public API
 

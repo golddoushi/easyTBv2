@@ -72,7 +72,7 @@ def main():
         with contextlib.redirect_stdout(io.StringIO()):
             model, epc = build_model(directory, alpha=0.5*args.scale)
             if quadratic:
-                beta = np.where(epc.alpha_R[:, :2, :2] != 0, args.beta*args.scale**2, 0)
+                beta = np.where(epc.alpha_R != 0, args.beta*args.scale**2, 0)
                 write_hr(directory/'quadratic_hr.dat', model.iRvec, beta, 'd2H/d(projected stretch)^2; eV/Angstrom^2')
                 epc = SSHModelEPC.from_files(model, epc.phonon_model, betaR='quadratic')
             sc_epc = epc.supercell(np.diag(grid))

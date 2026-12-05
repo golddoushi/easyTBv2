@@ -218,7 +218,7 @@ for case in L+0.0025 L+0.005 L+0.010; do
         if [ "$route" = cart ]; then
             coupling=(--cartesian-epc "$EPC")
         else
-            coupling=(--ssh-epc "$P/native/ssh_fit/ssh_channel_1.npz" "$P/native/ssh_fit/ssh_channel_2.npz")
+            coupling=(--ssh-epc "$P/native/ssh_fit/epc.up_hr.dat" "$P/native/ssh_fit/epc.dn_hr.dat")
         fi
         "${band[@]}" "${coupling[@]}" --displacements "$WORK/scf_supercells/$case/u.dat" \
             --eigenval "$P/$case/EIGENVAL" --subdir "$P/native/$case/$route"
@@ -226,7 +226,7 @@ for case in L+0.0025 L+0.005 L+0.010; do
 done
 ```
 
-The Cartesian calculation reads the unified `wannelph.h5`, contracts the prescribed Cartesian displacements (Å) at the commensurate supercell phonon momenta, and Fourier-interpolates the electronic momentum. The static calculation uses the equilibrium `.win`, `.chk`, `.eig` and POSCAR. Each fitted SSH file contains real radial derivatives in eV/Å, the primitive bond translations, the spin channel and a checkpoint fingerprint. The fit uses the nearest shell for each ordered primitive atom pair. For bcc Fe this gives eight directed nearest neighbours. Its printed relative residual measures the fraction of the training vertex left unexplained by this radial model.
+The Cartesian calculation reads the unified `wannelph.h5`, contracts the prescribed Cartesian displacements (Å) at the commensurate supercell phonon momenta, and Fourier-interpolates the electronic momentum. The static calculation uses the equilibrium `.win`, `.chk`, `.eig` and POSCAR. Each fitted SSH file contains real radial derivatives in eV/Å, and primitive bond translations in the orbital order of its corresponding seed. The fit uses the nearest shell for each ordered primitive atom pair. For bcc Fe this gives eight directed nearest neighbours. Its printed relative residual measures the fraction of the training vertex left unexplained by this radial model.
 
 Both routes fold the corrected hoppings into a standard supercell Hamiltonian. Displacement rows follow the primitive cell origins in lexicographic order inside the supercell, then the primitive POSCAR atom order. Each run writes `tbbands.txt` and full-precision `bands.npz`. The latter includes `collinear_energy_eV[k,band,spin]` when comparing paired seeds. Subtract equilibrium energies from displaced energies at matching k, spin and sorted rank to evaluate displacement-induced shifts. Each comparison also produces a two-panel `bands.png`, `comparison.csv` and a per-spin `summary.json`.
 
@@ -237,3 +237,72 @@ Both routes fold the corrected hoppings into a standard supercell Hamiltonian. D
 ```
 
 Open `$P/native/band_shifts.csv` and filter by displacement case, route, spin and band. Plot `dft_shift_meV` and `model_shift_meV` against `k_index` to compare the shifts along the path. Each shift is the displaced energy minus the equilibrium energy for the same spin and sorted band rank. The script checks the fractional k coordinates at each path index, preserving repeated visits to the same momentum. At a crossing, the orbital character of a given rank can change. The signed `shift_error_meV` is the model shift minus the DFT shift.
+
+## 8. Compare thermal special displacements in a 16-atom cubic Fe supercell
+
+Use two repetitions along each **conventional cubic** axis. With the primitive lattice rows in section 1, the supercell matrix has rows `(0,2,2)`, `(2,0,2)`, and `(2,2,0)`. Its determinant is 16 and its lattice is a cube of side 5.48185228 Å. Use this same matrix in the phonon and electronic commands.
+
+### Generate the phonons and frozen geometries
+
+Section 4 already produced the harmonic force constants from the finite-displacement DFT forces. Use the matching displacement YAML for its lattice, atom order and masses, and read the force constants from the phelel HDF5 file. Install phonopy in the Python environment selected by `PY`. The phonopy CLI commands below assume its executables are on `PATH`.
+
+```bash
+Z="$WORK/zg16"
+cell=(0 2 2  2 0 2  2 2 0)
+"$PY" "$REPO/inputZGDisp.py" --yaml "$WORK/potential/phelel_disp.yaml" \
+    --phelel "$PHONONS" --supercell "${cell[@]}" --temperatures 0 150 300 \
+    --save-phonopy --out "$Z"
+cd "$Z"
+phonopy-load phonopy_fc.yaml --band '0 0 0  .5 .5 -.5  .5 0 0  0 0 0  .25 .25 .25' \
+    --band-points 51 --band-labels 'G H N G P'
+MPLBACKEND=Agg phonopy-bandplot -o phonon_dispersion.pdf band.yaml
+```
+
+`phonon_dispersion.pdf` shows the primitive bcc Γ–H–N–Γ–P dispersion. `phonon_mesh.csv` lists the frequencies at the 16 primitive wavevectors commensurate with the cubic snapshot. Removing the three rigid Γ translations leaves 45 real normal modes, spanning 6.1951–11.4790 THz in this calculation. The generator pairs conjugate waves, orders the real modes by frequency, fixes their signs and gives them alternating signed harmonic root-mean-square amplitudes. The temperature dependence of each mode variance is proportional to `coth(ℏω / 2kBT) / ω`. This is a deterministic one-shot special displacement. Mode choices within degenerate subspaces can change a finite-cell snapshot. [Zacharias and Giustino](https://doi.org/10.1103/PhysRevB.94.075125) · [VASP special-displacement sampling](https://vasp.at/wiki/Electron-phonon_interactions_from_Monte-Carlo_sampling)
+
+The generator writes a VASP `POSCAR` and a Cartesian `u.dat` in Å for each geometry. `base` is the ideal lattice. `T0K` includes zero-point motion. The reference RMS atomic displacements, defined as the square root of the mean squared **vector length**, are 0.05922 Å at 0 K, 0.06597 Å at 150 K and 0.08300 Å at 300 K.
+
+### Compute direct DFT and native Cartesian EPC bands
+
+The section 1 template includes `zg16/INCAR` and `zg16/KPOINTS`. The first nine entries in KPOINTS trace cubic Γ–X–M–R–Γ. The full list also supplies the 32 equally weighted points obtained by folding the primitive 8³ mesh. Extra path samples have zero integration weight. This gives both the self-consistent density and the comparison eigenvalues in one fixed-geometry run per case. The calculation requests 160 bands per spin, covering all 144 Wannier ranks per spin.
+
+```bash
+for c in base T0K T150K T300K; do
+    cd "$Z/$c"
+    ln -s ../INCAR ../KPOINTS .
+    ln -s "$POTCAR" POTCAR
+    mpirun -np 32 "$VASP" > run.out 2>&1
+    tail -1 OSZICAR
+done
+
+for s in 1 2; do
+    for c in base T0K T150K T300K; do
+        coupling=()
+        if [[ "$c" != base ]]; then
+            coupling=(--cartesian-epc "$EPC" --displacements "$Z/$c/u.dat")
+        fi
+        "$PY" "$REPO/inputBand.py" --seeds "$WANNIER/wannier90.$s" \
+            --supercell "${cell[@]}" --kpoints "$Z/KPOINTS" --workers 1 \
+            "${coupling[@]}" --subdir "$Z/$c/model_$s"
+    done
+done
+"$PY" "$TUTORIAL/compare_zg.py" "$Z"
+```
+
+Open `T300K/bands.png` for the spin-resolved band overlay and `zg_shifts.png` for the shift comparison. In `zg_band_shifts.csv`, the shifts subtract each method's ideal-lattice eigenvalue at the same path index, spin and sorted rank. The last two columns subtract each method's zero-point snapshot instead, isolating the change on heating. The calculations retain the energy zeros of the inputs. The plots use the ideal-lattice DFT Fermi energy as a common display reference. `zg_summary.csv` counts each distinct path momentum once and selects ranks within 1 eV of that Fermi energy using the ideal DFT bands.
+
+This benchmark compares identical frozen geometries. It samples the effect of harmonic motion on folded eigenvalues using one configuration per temperature. The native Hamiltonian contains the linear Cartesian displacement vertex. The self-consistent DFT spectrum also includes higher-order potential changes and the magnetic response to each geometry. A thermal average, convergence with cell size and tracking a primitive band through a crossing each require additional checks.
+
+### Reference results
+
+All four DFT calculations reached the electronic convergence criterion. The total moment stayed between 31.9999 and 32.0003 μB per cubic cell. The table gives RMS values in meV for 204 spin-up and 111 spin-down rank–momentum pairs near the Fermi level. Each pair of columns is ordered spin up / spin down.
+
+| Temperature | DFT shift RMS | Cartesian EPC shift RMS | RMS of the paired shift error |
+|---|---:|---:|---:|
+| 0 K | 48.1 / 61.9 | 50.2 / 63.7 | 9.9 / 11.9 |
+| 150 K | 53.8 / 68.4 | 56.2 / 70.6 | 11.3 / 13.9 |
+| 300 K | 69.9 / 88.0 | 72.7 / 91.2 | 15.9 / 20.1 |
+
+At 300 K the model reproduces the growth in the typical shifts for both spins. The rank-resolved shifts correlate with direct DFT at 0.974 (up) and 0.979 (down). The mean signed errors are −2.4 and −8.6 meV respectively. For context, before subtraction the pristine band energies in the same window already have interpolation RMS errors of 31.7 and 17.6 meV. [Numerical summary](reference/zg16/zg_summary.csv) · [Shift comparison](reference/zg16/zg_shifts.png) · [300 K band overlay](reference/zg16/T300K_bands.png) · [Phonon dispersion](reference/zg16/phonon_dispersion.pdf)
+
+The exact reference displacements are available for [0 K](reference/zg16/T0K_u.dat), [150 K](reference/zg16/T150K_u.dat) and [300 K](reference/zg16/T300K_u.dat). Use them to check atom ordering or to identify differences in the normal-mode basis between phonopy and linear algebra library versions.

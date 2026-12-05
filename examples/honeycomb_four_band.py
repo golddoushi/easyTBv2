@@ -19,21 +19,8 @@ from system import System_tb
 from elph import SSHModelEPC
 from phonon import EinsteinPhonon
 
-def write_hr(path, iRvec, values, title):
-    """Write dense hr-format blocks, with unit degeneracies and 1-based indices."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    n = values.shape[-1]
-    with path.open("w", encoding="utf-8") as stream:
-        stream.write(f"{title}\n{n}\n{len(iRvec)}\n")
-        for start in range(0, len(iRvec), 15):
-            stream.write(" ".join(["1"] * min(15, len(iRvec)-start)) + "\n")
-        for R, block in zip(iRvec, values):
-            for j in range(n):
-                for i in range(n):
-                    value = complex(block[i, j])
-                    stream.write(f"{R[0]:3d} {R[1]:3d} {R[2]:3d} {i+1:3d} {j+1:3d} "
-                                 f"{value.real:.16e} {value.imag:.16e}\n")
+from fileio import write_hr
+
 
 def build_model(directory, hopping=(1.0, 0.9, 1.1), delta=0.45, rashba=0.2,
                 exchange=0.35, direction=(0.3, 0.4, np.sqrt(0.75)), alpha=0.5,
@@ -71,7 +58,7 @@ def build_model(directory, hopping=(1.0, 0.9, 1.1), delta=0.45, rashba=0.2,
     ham[:, :2, :2] = ham[:, 2:, 2:] = scalar
     write_hr(directory / "honeycomb_hr.dat", iRvec, ham, "Spin-independent H=-t plus staggered Delta; eV")
     write_hr(directory / "rashba_hr.dat", iRvec, lambdas, "Scalar Rashba lambda; spatial indices; eV")
-    write_hr(directory / "epc_hr.dat", iRvec, alphas, "SSH alpha=dH/dr for H=-t; spatial indices; eV/Angstrom")
+    write_hr(directory / "epc_hr.dat", iRvec, np.kron(np.eye(2), alphas), "SSH alpha=dH/dr for H=-t; full spin basis; eV/Angstrom")
 
     model = System_tb(str(directory), hamR="honeycomb", projections={"A": [0], "B": [0]}, ispin=2)
     model.verbose = False

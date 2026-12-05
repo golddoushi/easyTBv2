@@ -22,21 +22,7 @@ from elph import SSHModelEPC
 from phonon import EinsteinPhonon
 
 
-def write_hr(path, iRvec, values, title):
-    """Write dense Wannier90 hr blocks with unit Wigner-Seitz degeneracies."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    norbs = values.shape[-1]
-    with path.open('w', encoding='utf-8') as stream:
-        stream.write(f'{title}\n{norbs}\n{len(iRvec)}\n')
-        for start in range(0, len(iRvec), 15):
-            stream.write(' '.join(['1']*min(15, len(iRvec)-start))+'\n')
-        for R, block in zip(iRvec, values):
-            for j in range(norbs):
-                for i in range(norbs):
-                    value = complex(block[i, j])
-                    stream.write(f'{R[0]:3d} {R[1]:3d} {R[2]:3d} {i+1:3d} {j+1:3d} '
-                                 f'{value.real:.16e} {value.imag:.16e}\n')
+from fileio import write_hr
 
 
 def build_model(directory, latticeConstant=2.2, intracellDistance=.9,
@@ -87,7 +73,7 @@ def build_model(directory, latticeConstant=2.2, intracellDistance=.9,
              'Spinful inversion-broken Rice-Mele chain; eV')
     write_hr(directory/'rashba_hr.dat', iRvec, lambdas,
              'Scalar Rashba coupling on chain bonds; eV')
-    write_hr(directory/'epc_hr.dat', iRvec, alphas,
+    write_hr(directory/'epc_hr.dat', iRvec, np.kron(np.eye(2), alphas),
              'SSH derivative dH/dr on chain bonds; eV/Angstrom')
 
     model = System_tb(str(directory), hamR='chain', projections={'A': [0], 'B': [0]}, ispin=2)

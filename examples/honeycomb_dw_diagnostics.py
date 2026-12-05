@@ -76,7 +76,7 @@ def main():
             value = args.beta*scale0**2*factor
             beta[model.iRvecIndex[R], 0, 1] = value
             beta[model.iRvecIndex[tuple(-np.array(R))], 1, 0] = value
-        write_hr(out/'model'/'quadratic_hr.dat', model.iRvec, beta, 'quadratic diagnostic coefficients')
+        write_hr(out/'model'/'quadratic_hr.dat', model.iRvec, np.kron(np.eye(2), beta), 'quadratic diagnostic coefficients')
         epc = SSHModelEPC.from_files(model, epc.phonon_model, betaR='quadratic')
         sc_epc = epc.supercell(np.diag(grid))
         sc = sc_epc.electronic_model

@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import auxiliary as aux
 import paramReader as param
 import numpy as np
@@ -79,6 +80,23 @@ def _applyHrCutoff(hrDat, cutoff=-1, overlap=False):
     hrDat["mp_grid"] = _mpGridFromIRvec(hrDat["iRvec"])
     print(f"cutoff={cutoff} keeps {np.count_nonzero(keep)}/{nRvec} real-space Hamiltonian blocks")
     return hrDat
+
+def write_hr(path, iRvec, values, title):
+    """Write dense Wannier90 hr blocks with unit Wigner-Seitz degeneracies."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    norbs = values.shape[-1]
+    with path.open('w', encoding='utf-8') as stream:
+        stream.write(f'{title}\n{norbs}\n{len(iRvec)}\n')
+        for start in range(0, len(iRvec), 15):
+            stream.write(' '.join(['1']*min(15, len(iRvec)-start))+'\n')
+        for R, block in zip(iRvec, values):
+            for j in range(norbs):
+                for i in range(norbs):
+                    value = complex(block[i, j])
+                    stream.write(f'{R[0]:3d} {R[1]:3d} {R[2]:3d} {i+1:3d} {j+1:3d} '
+                                 f'{value.real:.16e} {value.imag:.16e}\n')
+
 
 def readHrDat(filepath,ignoreImagPart=False,overlap=False,format="VASP",cutoff=-1,
               expectedNorbs=None,requireUnitDegeneracies=False,requireReal=False,

@@ -28,7 +28,7 @@ def setWannierModel(seeds, soi=None):
     return model, directory
 
 def setDisplacedSupercell(model, supercell, displacements=None, *, epc_model=None,
-                         cartesian=None, ssh=None, omitRHam=True):
+                         cartesian=None, ssh=None, ssh_beta=None, omitRHam=True):
     """Return an independent electronic model and the primitive model's working directory.
 
     Displacements are Cartesian Angstrom rows in internal-cell then POSCAR atom
@@ -54,7 +54,10 @@ def setDisplacedSupercell(model, supercell, displacements=None, *, epc_model=Non
     
     if cartesian is not None: epc_model = VaspWannierCartesianEPC(model, cartesian)
     
-    if ssh is not None: epc_model = SSHModelEPC.from_bond_files(model, ssh)
+    if ssh_beta is not None and ssh is None:
+        raise ValueError("SSH curvature files require SSH slope files")
+    if ssh is not None:
+        epc_model = SSHModelEPC.from_files(model, alphaR=ssh, betaR=ssh_beta)
     
     if epc_model is None: # without epc
         result = deepcopy(model)

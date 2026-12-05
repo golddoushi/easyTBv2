@@ -48,8 +48,8 @@ For a nonzero DW benchmark, a separate quadratic coefficient can be supplied:
 epc = SSHModelEPC.from_files(model, phonons, alphaR="epc", betaR="quadratic")
 ```
 
-`quadratic_hr.dat` has the same scalar/spatial-index layout as `epc_hr.dat`,
-with real reciprocal coefficients beta in eV/Angstrom^2. It defines
+`quadratic_hr.dat` has the same full electronic orbital layout as `epc_hr.dat`,
+with reciprocal Hermitian coefficients beta in eV/Angstrom^2. It defines
 
 ```text
 H_ij(u) = H_ij(0) + alpha_ij*s_ij + (1/2)*beta_ij*s_ij^2.
@@ -57,7 +57,7 @@ H_ij(u) = H_ij(0) + alpha_ij*s_ij + (1/2)*beta_ij*s_ij^2.
 
 Beta is an explicit model parameter. It defaults to zero and survives
 supercell construction. Its file must use R points already present in `iRvec`
-and existing Hamiltonian bonds, just as the alpha file does; incompatible
+and reciprocal Hermitian blocks, just as the alpha file does; incompatible
 files raise `ValueError` without changing the model. The equilibrium bands and first-order g
 are unchanged by beta. This expansion is in projected stretch; it does not
 assume a dependence on the exact displaced bond length. There is no rigid-ion

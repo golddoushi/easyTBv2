@@ -118,13 +118,16 @@ def main():
     p.add_argument('--displacements', type=Path, help='Cartesian Angstrom rows, cell-major then primitive atom')
     epc = p.add_mutually_exclusive_group()
     epc.add_argument('--cartesian-epc', type=Path, help='Unified wannelph.h5 or its directory')
-    epc.add_argument('--ssh-epc', type=Path, nargs='+', help='Fitted SSH .npz files in seed order')
+    epc.add_argument('--ssh-epc', type=Path, nargs='+', help='SSH alpha _hr.dat files in seed order')
+    p.add_argument('--ssh-beta', type=Path, nargs='+', help='Optional SSH beta _hr.dat files in the same order')
     p.add_argument('--kpoints',type=Path,help='Explicit reciprocal VASP KPOINTS')
     p.add_argument('--eigenval',type=Path)
     p.add_argument('--dft-spin',choices=('up','down'),help='DFT column for comparison to a single collinear seed')
     p.add_argument('--compare',action='store_true')
     p.add_argument('--compare-max-ev',type=float,default=np.inf)
     options=p.parse_args()
+    if options.ssh_beta and not options.ssh_epc:
+        p.error('--ssh-beta requires --ssh-epc')
     if options.displacements or options.cartesian_epc or options.ssh_epc:
         if not (options.supercell and options.displacements and (options.cartesian_epc or options.ssh_epc)):
             p.error('Supply --supercell, --displacements, and one EPC source together')
@@ -145,7 +148,8 @@ def main():
     # construct supercell model
     if options.supercell:
         model, mainDir = setDisplacedSupercell(model, options.supercell, options.displacements,
-                                              cartesian=options.cartesian_epc, ssh=options.ssh_epc)
+                                              cartesian=options.cartesian_epc, ssh=options.ssh_epc,
+                                              ssh_beta=options.ssh_beta)
     
     k,energy,channels=run_bandstructure(model,mainDir,options)
 

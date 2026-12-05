@@ -58,6 +58,13 @@ spec = CollisionSpecification('epc', phononBath=PhononBath(qgrid=(4, 1, 1), temp
 prepared = prepare_collision(vertices, spec, kBT=.025852, epc_model=epc)
 ```
 
+For separated collinear spins, `alphaR="epc", betaR="epc2"` selects
+`epc.up_hr.dat`, `epc.dn_hr.dat` and the corresponding `epc2` files.
+Alternatively pass a list of two explicit paths per derivative in up/down
+order. Scalar and spinor models take one file per derivative. Spinor files
+contain the full matrix, including any spin-mixing entries. All use unit
+degeneracies and Hermitian reciprocal blocks; directions use equilibrium ions.
+
 Full EPC responses accept `model=model, epcModel=epc` for automatic preparation,
 or `preparedCollision=prepared` for reuse. `CollisionInputs` retains electronic
 array views and the explicit EPC reference. CRTA and externally supplied SERTA
