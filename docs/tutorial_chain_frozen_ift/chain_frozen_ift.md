@@ -1,18 +1,24 @@
 # Optical exchange torque of a frozen SSH chain
 
-Run from the repository root with the `mcalc/chain_2sites` fixture. The following calculation uses two primitive cells. Both A sites stay fixed. The B sites move along the chain by (+u) and (−u). A single pattern weight of 1 selects a uniform B displacement in the primitive cell.
+Run from the repository root with the `mcalc/chain_2sites` fixture. The following calculation uses two primitive cells. Both A sites stay fixed. The B sites move along the chain by (+u) and (−u).
+
+Each supplied file contains four Cartesian displacement rows in Å, ordered A0, B0, A1, B1. For a primitive-cell calculation use two rows and `--supercell 1 1 1`.
 
 ```bash
-python inputIFT.py --model chain_2sites --pattern 1 -1 --u 0 .001 .03 .1 \
-    --g 1 --K 1 --compare-couplings --omega .8 1.047624759981515 1.3 \
-    --grid 256 1 1 --workers 2 --subdir IFT_frozen_sweep
+T=docs/tutorial_chain_frozen_ift
+OUT="$PWD/mcalc/chain_2sites/file_sweep"
+for u in 0.000 0.001 0.030 0.100; do
+    python inputIFT.py --model chain_2sites --supercell 2 1 1 --displacements "$T/u_$u.dat" \
+        --compare-couplings --omega .8 1.047624759981515 1.3 --grid 256 1 1 \
+        --workers 2 --subdir "$OUT/$u/ift"
+done
 ```
 
 `setFrozenChain` starts from the equilibrium two-site Hamiltonian. Each hopping receives `g*alpha*s + K*beta*s²/2`, where `s` is the projected bond stretch in Å. Both dimensionless factors default to 1. The file `epc_hr.dat` supplies the intracell and intercell slopes (0.45 and 0.35 eV/Å), and `epc2_hr.dat` independently supplies the illustrative curvature (1 eV/Å² on both bonds). All four controls move the orbital centers and update the optical operators consistently. The fixture's exchange and Rashba matrix elements stay fixed.
 
 The computation uses `BZGridTask` and `solveIFTorque_LG_DM` with the full covariant derivative, spin exchange torque and a constant linewidth of 0.06582 eV. The default chemical potential is at the model Fermi energy. The same entry accepts `--model configured` to run a model from `setModel()`, with a user-selected three-dimensional grid and no chain options.
 
-The output directory is relative to the model directory unless an absolute path is supplied. The CSV lists the complex susceptibility by displacement, route, chemical potential, photon energy, two drive directions and torque axis. The `chi_IFT` array in `ift.npz` uses the same axis order. Its units are μB eV/(V/Å)² per modeled cell. Divide by the pattern length for results per primitive cell.
+The output directory is relative to the model directory unless an absolute path is supplied. The CSV lists the complex susceptibility for one geometry by route, chemical potential, photon energy, two drive directions and torque axis. The `chi_IFT` array in `ift.npz` uses the same axis order. Its units are μB eV/(V/Å)² per modeled cell. Divide by the number of primitive cells for results per primitive cell.
 
 At fixed geometry the `geometry`, `linear`, `quadratic` and `full` routes use the coupling pairs (0,0), (g,0), (0,K) and (g,K). Take `linear − geometry` to isolate the effect of linear hopping modulation. Take `full − linear` to measure the additional effect of curvature when the linear coupling is already active. These are differences between susceptibility tensors.
 
@@ -29,13 +35,22 @@ Reversing this alternating pattern translates the periodic structure by one prim
 
 ## Does quadratic hopping matter more for band energies?
 
-Run the band comparison from the repository root after the IFT sweep.
+Use the same displacement files for the bands. Run from the same shell as above.
 
 ```bash
-python -m examples.chain_frozen_band_shifts mcalc/chain_2sites/IFT_frozen_sweep/ift.npz
+for u in 0.000 0.001 0.030 0.100; do
+    for route in geometry linear quadratic full; do
+        g=0; K=0
+        case "$route" in linear|full) g=1;; esac
+        case "$route" in quadratic|full) K=1;; esac
+        python inputBand.py --model chain_2sites --supercell 2 1 1 --displacements "$T/u_$u.dat" \
+            --g "$g" --K "$K" --kpoints "$T/KPOINTS" --workers 1 --subdir "$OUT/$u/$route"
+    done
+done
+python "$T/band_shifts.py" "$OUT"
 ```
 
-The script uses the saved pattern, amplitudes, bond derivatives and longitudinal mesh to rebuild each frozen Hamiltonian. It diagonalizes each with `EnergyOnPath` and writes `band_shifts.csv` beside the IFT results. The table averages squared energy changes over all eight sorted spinful ranks and 256 equally weighted momenta in the doubled cell. The geometry-only spectrum coincides with equilibrium at every sampled momentum. Sorted ranks describe folded energies and can exchange orbital character near crossings.
+The helper reads the saved band energies and writes `$OUT/band_shifts.csv`. The table averages squared energy changes over all eight sorted spinful ranks and 256 equally weighted momenta in the doubled cell. The geometry-only spectrum coincides with equilibrium at every sampled momentum. Sorted ranks describe folded energies and can exchange orbital character near crossings.
 
 | B displacement (Å) | Linear minus geometry RMS (meV) | Full minus linear RMS (meV) | Full minus equilibrium RMS (meV) | Incremental K / linear |
 |---:|---:|---:|---:|---:|

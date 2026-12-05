@@ -207,17 +207,18 @@ def setModel():
 
     return model, mainDir
 
-def setFrozenChain(displacement=0., *, g=1., K=1., pattern=(1.,)):
-    """Displace B sites along x (Å); g and K scale the two SSH bond files."""
+def setFrozenChain(supercell, displacements=None, *, g=1., K=1., omitRHam=False):
+    """Build the two-site chain with cell-major Cartesian displacement rows in Å."""
     from elph import SSHModelEPC
-    weights = np.asarray(pattern, dtype=float)
-    model, _ = setToymodel("chain_2sites")
-    epc_model = SSHModelEPC.from_files(model, None, betaR="epc2")
-    epc_model.alpha_R *= g
-    epc_model.beta_R *= K
-    u = np.zeros((weights.size * epc_model.natoms, 3))
-    u[1::2, 0] = displacement * weights
-    return setDisplacedSupercell(model, (weights.size, 1, 1), u, epc_model=epc_model, omitRHam=False)
+    model, directory = setToymodel("chain_2sites")
+    if displacements is None:
+        return setDisplacedSupercell(model, supercell, omitRHam=omitRHam)
+    coupling = SSHModelEPC.from_files(model, betaR="epc2")
+    coupling.alpha_R *= g
+    coupling.beta_R *= K
+    return setDisplacedSupercell(model, supercell, displacements, epc_model=coupling,
+                                omitRHam=omitRHam)
+
 
 def setToymodel(name):
     paramReader.readGlobalConst()

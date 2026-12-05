@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from task import BZLineTask
 from task import solveSurfaceSpectraTask, solveBandStructure
-from modelSetting import setModel, setToymodel, setWannierModel, setDisplacedSupercell
+from modelSetting import setFrozenChain, setModel, setToymodel, setWannierModel, setDisplacedSupercell
 
 def run_bandstructure(model,mainDir,options):
     out=Path(mainDir,options.subdir)
@@ -104,7 +104,7 @@ def compare_bands(out,k,energies,reference,emax,channel):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model", default="configured", 
-                    choices=["configured","rashba-prb108", "radial-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
+                    choices=["configured","chain_2sites","rashba-prb108", "radial-prb108","2D-random-spin-ife","2D-rashba-ife","BN_afm_soc","BN_fm_soc","BN_fm_rashiba"],
                     help="Chose one of the model. configure is the model defined in modelSetting.py, others are the typical toy-models.")
     p.add_argument('--subdir',default='bandstructure')
     p.add_argument('--spin',action='store_true',help='compute <S> for each state')
@@ -115,6 +115,8 @@ def main():
     p.add_argument('--soi',type=Path,help='Include SOC from this file for paired seeds')
     
     p.add_argument('--supercell', type=int, nargs='+', help='Three repeats or nine row-major integers')
+    p.add_argument('--g', type=float, help='Two-site chain linear coupling multiplier')
+    p.add_argument('--K', type=float, help='Two-site chain quadratic coupling multiplier')
     p.add_argument('--displacements', type=Path, help='Cartesian Angstrom rows, cell-major then primitive atom')
     epc = p.add_mutually_exclusive_group()
     epc.add_argument('--cartesian-epc', type=Path, help='Unified wannelph.h5 or its directory')
@@ -126,10 +128,13 @@ def main():
     p.add_argument('--compare',action='store_true')
     p.add_argument('--compare-max-ev',type=float,default=np.inf)
     options=p.parse_args()
+    chain = options.model == "chain_2sites" and not options.seeds and not (options.cartesian_epc or options.ssh_epc)
+    if (options.g is not None or options.K is not None) and not chain:
+        p.error("--g and --K apply to the two-site chain fixture")
     if options.ssh_beta and not options.ssh_epc:
         p.error('--ssh-beta requires --ssh-epc')
     if options.displacements or options.cartesian_epc or options.ssh_epc:
-        if not (options.supercell and options.displacements and (options.cartesian_epc or options.ssh_epc)):
+        if not (options.supercell and options.displacements and (chain or options.cartesian_epc or options.ssh_epc)):
             p.error('Supply --supercell, --displacements, and one EPC source together')
     if options.seeds and len(options.seeds)>2: p.error('Supply one or two seeds')
     if options.soi and len(options.seeds or [])!=2: p.error('--soi requires two collinear seeds')
@@ -138,7 +143,11 @@ def main():
         p.error('--kpoints requires an explicit reciprocal list')
     
     # select the route to construct (primitive) model
-    if options.seeds:
+    if chain:
+        model, mainDir = setFrozenChain(options.supercell or (1,1,1), options.displacements,
+                                        g=1. if options.g is None else options.g,
+                                        K=1. if options.K is None else options.K, omitRHam=True)
+    elif options.seeds:
         model, mainDir = setWannierModel(options.seeds, options.soi)
     elif options.model=="configured":
         model, mainDir = setModel()
@@ -146,7 +155,7 @@ def main():
         model, mainDir = setToymodel(options.model)
 
     # construct supercell model
-    if options.supercell:
+    if options.supercell and not chain:
         model, mainDir = setDisplacedSupercell(model, options.supercell, options.displacements,
                                               cartesian=options.cartesian_epc, ssh=options.ssh_epc,
                                               ssh_beta=options.ssh_beta)
