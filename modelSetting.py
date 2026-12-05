@@ -200,24 +200,14 @@ def setModel():
 
     return model, mainDir
 
-def setFrozenChain(displacement=0., *, g=(.45, .35), K=(0., 0.), pattern=(1.,)):
-    """Periodic B-site x displacements in Å. g and K are intra/intercell
-    hopping derivatives in eV/Å and eV/Å². A scalar applies to both bonds.
-    """
+def setFrozenChain(displacement=0., *, g=1., K=1., pattern=(1.,)):
+    """Displace B sites along x (Å); g and K scale the two SSH bond files."""
     from elph import SSHModelEPC
-
     weights = np.asarray(pattern, dtype=float)
-    if weights.ndim != 1 or not weights.size or not np.isfinite(weights).all():
-        raise ValueError("Expected a finite B-site displacement weight per cell")
     model, _ = setToymodel("chain_2sites")
-    epc = SSHModelEPC.from_files(model, None)
-    active = epc.alpha_R != 0
-    intercell = np.any(epc.iRvec != 0, axis=1).astype(int)
-    for target, coefficients in ((epc.alpha_R, g), (epc.beta_R, K)):
-        pair = np.broadcast_to(np.asarray(coefficients, dtype=float), (2,))
-        if not np.isfinite(pair).all():
-            raise ValueError("Bond derivatives must be finite")
-        target[:] = active * pair[intercell, None, None]
+    epc = SSHModelEPC.from_files(model, None, betaR="epc2")
+    epc.alpha_R *= g
+    epc.beta_R *= K
     u = np.zeros((weights.size * epc.natoms, 3))
     u[1::2, 0] = displacement * weights
     return setDisplacedSupercell(model, (weights.size, 1, 1), u, epc_model=epc, omitRHam=False)
