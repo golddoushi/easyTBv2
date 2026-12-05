@@ -144,7 +144,7 @@ g_orbital = epc.matrixElements(k, q, bandBasis=False)
 
 sc_epc = epc.supercell(np.diag([3, 3, 1]))
 u = sc_epc.phonon_model.sampleDisplacements(temperature=300, seed=2026)
-snapshot = sc_epc.makeDisplacedModel(u)
+snapshot = epc.displacedSupercell((3, 3, 1), u, omitRHam=False)
 ```
 
 `addRashbaSOC` adds a Hamiltonian contribution on each call and retains the
@@ -162,7 +162,7 @@ supercell **before** sampling, so each supercell atom has an independent
 displacement. A periodically repeated primitive-cell snapshot contains only
 q=0 distortions.
 
-`makeDisplacedModel` returns an independent copy. It updates scalar hopping,
+`displacedSupercell` returns an independent copy. It updates scalar hopping,
 atomic/orbital positions, and Hamiltonian moments; it retains the fixed SOC
 and exchange vertices. It does not wrap displaced atoms into the cell or
 change their lattice labels. The returned frozen snapshot has no attached

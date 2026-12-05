@@ -28,8 +28,8 @@ def setWannierModel(seeds, soi=None):
     return model, directory
 
 def setDisplacedSupercell(model, supercell, displacements=None, *, epc_model=None,
-                         cartesian=None, ssh=None):
-    """Return an independent band model and the primitive model's working directory.
+                         cartesian=None, ssh=None, omitRHam=True):
+    """Return an independent electronic model and the primitive model's working directory.
 
     Displacements are Cartesian Angstrom rows in internal-cell then POSCAR atom
     order. Three repeats or nine row-major integers specify the supercell.
@@ -54,13 +54,13 @@ def setDisplacedSupercell(model, supercell, displacements=None, *, epc_model=Non
         epc_model = SSHModelEPC.from_bond_files(model, ssh)
     if epc_model is None:
         result = deepcopy(model)
-        result.make_supercell(matrix, omitRHam=True)
+        result.make_supercell(matrix, omitRHam=omitRHam)
     else:
         if epc_model.electronic_model is not model:
             raise ValueError('EPC and supercell must share the same equilibrium model')
         if isinstance(displacements, (str, Path)):
             displacements = np.loadtxt(displacements, ndmin=2)
-        result = epc_model.displacedSupercell(matrix, displacements)
+        result = epc_model.displacedSupercell(matrix, displacements, omitRHam=omitRHam)
     return result, model.mainDir
 
 def setModel():
@@ -199,6 +199,28 @@ def setModel():
     model.setFermi(fermi)
 
     return model, mainDir
+
+def setFrozenChain(displacement=0., *, g=(.45, .35), K=(0., 0.), pattern=(1.,)):
+    """Periodic B-site x displacements in Å. g and K are intra/intercell
+    hopping derivatives in eV/Å and eV/Å². A scalar applies to both bonds.
+    """
+    from elph import SSHModelEPC
+
+    weights = np.asarray(pattern, dtype=float)
+    if weights.ndim != 1 or not weights.size or not np.isfinite(weights).all():
+        raise ValueError("Expected a finite B-site displacement weight per cell")
+    model, _ = setToymodel("chain_2sites")
+    epc = SSHModelEPC.from_files(model, None)
+    active = epc.alpha_R != 0
+    intercell = np.any(epc.iRvec != 0, axis=1).astype(int)
+    for target, coefficients in ((epc.alpha_R, g), (epc.beta_R, K)):
+        pair = np.broadcast_to(np.asarray(coefficients, dtype=float), (2,))
+        if not np.isfinite(pair).all():
+            raise ValueError("Bond derivatives must be finite")
+        target[:] = active * pair[intercell, None, None]
+    u = np.zeros((weights.size * epc.natoms, 3))
+    u[1::2, 0] = displacement * weights
+    return setDisplacedSupercell(model, (weights.size, 1, 1), u, epc_model=epc, omitRHam=False)
 
 def setToymodel(name):
     paramReader.readGlobalConst()

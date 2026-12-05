@@ -23,7 +23,7 @@ python examples/chain_transport_alignment.py --grid 2048 --qgrid 16 --supercell 
 * `--static-epc-dm` adds the complete DM correction on the same supercell and
   folded electronic grid as the snapshots. No snapshot samples are required.
 * The default output `static_epc_dm` uses displaced orbital centers, matching
-  `makeDisplacedModel`. Adding `--fixed-centers` also computes
+  `displacedSupercell`. Adding `--fixed-centers` also computes
   `static_epc_dm_fixed`, matching hopping-only snapshots and the TDSE basis.
 * `--static-epc-kbatch` controls the maximum electronic batch size (default 4).
   Large band counts automatically reduce it. This is a memory/performance

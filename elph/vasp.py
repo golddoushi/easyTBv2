@@ -365,6 +365,16 @@ class VaspWannierCartesianEPC(EPCModel):
         return result
 
     def _frozen_hoppings(self,t,cells,u):
+        """Return linear Cartesian EPC corrections for the cell_hoppings callback.
+
+        The rows of t specify the supercell in primitive lattice coordinates.
+        Fourier transform u[cell, atom, xyz] (Å) over the primitive origins
+        in cells using exp(-2πi q·cell)/ncells. The export mesh must contain
+        every q commensurate with t. Contract each spin channel's vertex with
+        u(q), Fourier transform electronic momentum to primitive translation R,
+        and sum over q with the positive phase at the source cell. The result
+        maps R to (cell, row orbital, column orbital) correction blocks in eV.
+        """
         grid = self.channels[0].k
         folded = grid@t.T
         qs = grid[np.all(abs(folded-np.rint(folded))<1e-8,axis=1)]

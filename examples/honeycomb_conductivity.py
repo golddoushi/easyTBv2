@@ -394,7 +394,7 @@ def run_conductivity_benchmark(model_builder=build_model, periodic_dimensions=2,
         displacements = sc_epc.phonon_model.sampleDisplacements(args.temperature,nSamples=args.snapshots,seed=2026)
         showElapsedTime(extraInfo=f"Stochastic displacements generated")
         for u in displacements:
-            snapshot_options['model'] = sc_epc.makeDisplacedModel(u)
+            snapshot_options['model'] = epc.displacedSupercell(periodic_supercell(args.phonon_supercell, periodic_dimensions), u, omitRHam=False)
             snapshot_options['epcModel'] = None
             samples.append(Opticalconductivity_LG_DM(**snapshot_options).sigma)
         showElapsedTime(extraInfo=f"All random displaced supercell AC conductivity finished")

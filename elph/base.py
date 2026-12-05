@@ -22,24 +22,37 @@ class EPCModel(ABC):
         self.electronic_model = electronic_model
         self.phonon_model = phonon_model
 
-    def displacedSupercell(self, matrix, displacements):
-        """Build an independent static electronic snapshot; rows are cell-major, then atom."""
+    def displacedSupercell(self, matrix, displacements, *, omitRHam=True):
+        """Build a frozen snapshot; displacement rows are cell-major, then atom.
+
+        Band-only construction skips Hamiltonian derivative matrices. Response
+        construction moves point-orbital centers and refreshes those matrices.
+        """
         import copy
-        t = np.asarray(matrix)
-        if t.shape == (3,):
-            t = np.diag(t)
-        if t.shape != (3,3) or not np.issubdtype(t.dtype, np.integer) or np.linalg.det(t) <= 0:
+        Tmatrix = np.asarray(matrix)
+        if Tmatrix.shape == (3,):
+            Tmatrix = np.diag(Tmatrix)
+        if Tmatrix.shape != (3,3) or not np.issubdtype(Tmatrix.dtype, np.integer) or np.linalg.det(Tmatrix) <= 0:
             raise ValueError('Expected integer repeats or a positive-volume integer supercell matrix')
         model = self.electronic_model
-        n = round(np.linalg.det(t))
+        ncells= round(np.linalg.det(Tmatrix))
         nat = len(model.atomicOrbInfoList)
         u = np.asarray(displacements)
-        if u.shape != (n*nat,3) or np.iscomplexobj(u) or not np.isfinite(u).all():
-            raise ValueError(f'Expected {n*nat} finite Cartesian displacement rows in Angstrom')
+        if u.shape != (ncells*nat,3) or np.iscomplexobj(u) or not np.isfinite(u).all():
+            raise ValueError(f'Expected {ncells*nat} finite Cartesian displacement rows in Angstrom')
         self.validate()
+        if not omitRHam:
+            if model.AA_R_W is None:
+                raise ValueError("Frozen response requires a point-orbital position operator")
+            onsite = model.iRvecIndex[(0, 0, 0)]
+            indices = np.arange(model.norbs)
+            expected = np.zeros_like(model.AA_R_W)
+            expected[onsite][:, indices, indices] = model.rList
+            if not np.allclose(model.AA_R_W, expected, atol=1e-10, rtol=0):
+                raise NotImplementedError("Frozen response requires diagonal point-orbital positions")
         snapshot = copy.deepcopy(model)
-        snapshot.make_supercell(t, omitRHam=True, cell_hoppings=lambda cells:
-                                self._frozen_hoppings(t, cells, u.reshape(n,nat,3)))
+        snapshot.make_supercell(Tmatrix, omitRHam=True, cell_hoppings=lambda cells:
+                                self._frozen_hoppings(Tmatrix, cells, u.reshape(ncells,nat,3)))
         # A Hermitian eigensolver silently discards one triangle. Check reciprocal
         # real-space blocks before averaging the small PAW export residual.
         reverse = [snapshot.iRvecIndex[tuple(-r)] for r in snapshot.iRvec]
@@ -58,6 +71,13 @@ class EPCModel(ABC):
         if snapshot.AA_R_W is not None:
             indices = np.arange(snapshot.norbs)
             snapshot.AA_R_W[snapshot.iRvecIndex[(0,0,0)]][:,indices,indices] += orbital_u
+        if not omitRHam:
+            snapshot._refreshHamiltonianDerivedMatrices()
+            if model.RRHam_R is not None:
+                snapshot.getRRHam_R()
+            if model.RRRHam_R is not None:
+                snapshot.getRRRHam_R()
+            snapshot._refreshExchangeDerivedMatrices()
         return snapshot
 
     @abstractmethod

@@ -336,7 +336,7 @@ def main(argv=None):
                 pair = []
                 for sign in (1, -1):
                     u = sign*a.curvature_step*factor/amplitude
-                    pair.append(xx(solve(sc_epc.makeDisplacedModel(u), grid=scgrid)))
+                    pair.append(xx(solve(epc.displacedSupercell((a.supercell, 1, 1), u, omitRHam=False), grid=scgrid)))
                 correction += amplitude**2*(sum(pair)-2*arrays['supercell_equilibrium'])/(2*a.curvature_step**2)
             arrays['snapshot_second_order'] = arrays['supercell_equilibrium']+correction
             print('Selected-mode snapshot curvature finished', round(time.perf_counter()-start, 2), flush=True)
@@ -351,7 +351,7 @@ def main(argv=None):
                 for sign in (1, -1):
                     u = np.zeros((len(sc_epc.phonon_model.masses), 3))
                     u[atom, 0] = sign*a.curvature_step
-                    pair.append(xx(solve(sc_epc.makeDisplacedModel(u), grid=scgrid)))
+                    pair.append(xx(solve(epc.displacedSupercell((a.supercell, 1, 1), u, omitRHam=False), grid=scgrid)))
                 correction += a.supercell*variance[atom]*(sum(pair)-2*arrays['supercell_equilibrium'])/(2*a.curvature_step**2)
             arrays['snapshot_second_order'] = arrays['supercell_equilibrium']+correction
             print('Snapshot curvature finished', round(time.perf_counter()-start, 2), flush=True)
@@ -362,7 +362,7 @@ def main(argv=None):
         for ip, u in enumerate(displacements):
             pair, fixed_pair = [], []
             for sign in (1, -1):
-                displaced = sc_epc.makeDisplacedModel(sign*u)
+                displaced = epc.displacedSupercell((a.supercell, 1, 1), sign*u, omitRHam=False)
                 pair.append(xx(solve(displaced, grid=scgrid)))
                 if a.fixed_centers:
                     displaced.rList = sc.rList.copy()

@@ -1095,7 +1095,7 @@ class Opticalconductivity_VG_DM_StaticEPC(PhononResponse):
     finite difference or extra SERTA linewidth enters this calculation.
 
     sigma = sigma_bare + sigma_correction, all shaped (fermi,omega,drive,current)
-    in S/m. movingCenters=True matches static makeDisplacedModel snapshots;
+    in S/m. movingCenters=True matches static displacedSupercell snapshots;
     False matches hopping-only snapshots and the phonon TDSE basis convention.
     At omega=0 the same analytic VG pole removal as Opticalconductivity_VG_DM
     is used. At nonzero omega the contact residue is retained and reported.

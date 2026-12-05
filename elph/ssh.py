@@ -263,6 +263,16 @@ class SSHModelEPC(EPCModel):
         return result
 
     def _frozen_hoppings(self,t,cells,u):
+        """Return SSH hopping corrections for the cell_hoppings folding callback.
+
+        The rows of t specify the supercell in primitive lattice coordinates.
+        u[l, atom, :] is the Cartesian displacement in Å at primitive origin
+        cells[l]. For each bond R, wrap the destination cells[l] + R using t
+        and project the destination minus source displacement onto the
+        equilibrium bond direction to obtain the signed stretch s. The result
+        maps R to (cell, row orbital, column orbital) blocks of
+        alpha_R*s + beta_R*s**2/2 in eV.
+        """
         inverse = np.linalg.inv(t)
         lookup = {tuple(cell):i for i,cell in enumerate(cells)}
         orbital_u = u[:,self.orbital_atoms,:]
@@ -277,38 +287,6 @@ class SSHModelEPC(EPCModel):
             stretch = np.einsum('lijx,xij->lij',difference,self.unit_bonds[ir])
             terms[tuple(r)] = self.alpha_R[ir]*stretch+0.5*self.beta_R[ir]*stretch**2
         return terms
-
-    def makeDisplacedModel(self, displacements):
-        """Return an independent frozen snapshot of an equilibrium SSH model.
-
-        Build the desired supercell FIRST, then provide one real displacement
-        (Angstrom) per supercell atom. Scalar hopping and orbital centers move;
-        Rashba/exchange matrices remain fixed. The equilibrium SSH reference is not
-        updated or accumulated. The returned snapshot is an electronic model; sample each new
-        snapshot from this equilibrium EPC model.
-        """
-        model = self.electronic_model
-        delta = self.deltaHamiltonian(displacements)
-        orbital_u = np.asarray(displacements)[model.iorb2iatomMap].T
-        # A point-orbital position operator is needed to move centers consistently.
-        iR0 = model.iRvecIndex.get((0, 0, 0))
-        indices = np.arange(model.norbs)
-        if iR0 is None or model.AA_R_W is None:
-            raise ValueError("Displaced model requires an onsite point-orbital position operator")
-        expected = np.zeros_like(model.AA_R_W)
-        expected[iR0][:, indices, indices] = model.rList
-        if not np.allclose(model.AA_R_W, expected, atol=1e-10, rtol=0):
-            raise NotImplementedError("Displacements currently require a diagonal point-orbital position operator")
-        result = copy.deepcopy(model)
-        result.ham_R = result.ham_R + delta
-        if result.nonexchange_R is not None:
-            result.nonexchange_R = result.nonexchange_R + delta
-        result.rList = result.rList + orbital_u
-        result.posinfo['pos ions (cart.)'] = np.asarray(result.posinfo['pos ions (cart.)']) + displacements
-        result.posinfo['pos ions (frac.)'] = result.posinfo['pos ions (cart.)'] @ np.linalg.inv(result.lattice)
-        result.AA_R_W[iR0][:, indices, indices] += orbital_u
-        result._refreshHamiltonianDerivedMatrices()
-        return result
 
     def supercell(self, matrix, omitRHam=False):
         """Return an independent EPC model with both physical models expanded.
@@ -376,7 +354,7 @@ class SSHTimeOperators:
         """Exact coefficients through x^2 for H(xu), v(xu), w(xu).
 
         Optical vertices are differentiated along with the SSH Hamiltonian.
-        Moving centers implement the static makeDisplacedModel convention;
+        Moving centers implement the static displacedSupercell convention;
         fixed centers implement the hopping-only trajectory convention.
         The quadratic coefficient includes the 1/2 multiplying beta.
         """

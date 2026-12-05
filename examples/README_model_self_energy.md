@@ -187,7 +187,7 @@ converged infinite-crystal gap. The bare gap on this mesh is 1.1958807923 eV.
 At each temperature, 2000 independent Gaussian displacement configurations
 are paired with their negatives (4000 structures). Gap shifts are averaged
 over pairs, and standard errors use the independent pair averages. The
-Hamiltonians are identical to those produced by `makeDisplacedModel`; the
+Hamiltonians are identical to those produced by `displacedSupercell`; the
 script avoids rebuilding velocity/position operators needed only for responses.
 
 Default-run results, in **meV**, with Monte Carlo uncertainty of one standard

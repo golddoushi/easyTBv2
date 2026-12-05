@@ -38,7 +38,7 @@ def sample_gaps(sc_epc, temperature, pairs, seed):
     shifts = np.zeros(pairs)
     for sample, u in enumerate(displacements):
         for sign in (-1, 1):
-            # Identical electronic Hamiltonian to makeDisplacedModel, without
+            # Identical electronic Hamiltonian to displacedSupercell, without
             # copying/rebuilding position and velocity operators not used here.
             h = sc.ham_R + sc_epc.deltaHamiltonian(sign*u)
             energies = np.linalg.eigvalsh(h.sum(axis=0))

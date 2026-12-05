@@ -119,7 +119,7 @@ def main():
     supercell_epc = epc.supercell(np.diag([3, 3, 1]))
     supercell = supercell_epc.electronic_model
     displacements = supercell_epc.phonon_model.sampleDisplacements(300, seed=2026)
-    snapshot = supercell_epc.makeDisplacedModel(displacements)
+    snapshot = epc.displacedSupercell((3, 3, 1), displacements, omitRHam=False)
     arrays = dict(k=k, q=q, g_eV=g, phonon_energy_eV=epc.phonon_model.modes(q)[0],
                   displacements_A=displacements, snapshot_ham_R=snapshot.ham_R,
                   snapshot_iRvec=snapshot.iRvec, snapshot_lattice=snapshot.lattice,

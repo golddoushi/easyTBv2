@@ -129,7 +129,7 @@ def main():
     for i,j in np.ndindex(opts.nodes,opts.nodes):
         u = np.zeros((len(positions),3))
         u[b_sites,0] = width*np.sqrt(4/3)*(nodes[i]*np.cos(phase)+nodes[j]*np.sin(phase))
-        value = calculate(epc.makeDisplacedModel(u)) if np.any(u) else clamped
+        value = calculate(primitive.displacedSupercell((3, 1, 1), u, omitRHam=False)) if np.any(u) else clamped
         frozen += weights[i]*weights[j]/np.pi*value
     out = Path(directory,opts.subdir)
     out.mkdir(exist_ok=True,parents=True)

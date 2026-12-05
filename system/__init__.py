@@ -1243,9 +1243,6 @@ class System:
             if True, then the RHam, RRHam, RRRHam will not be built for supercell model
             the velocity related computations are then nonavailable.
             use this only for the computations on energy spectra, such as the surface states,
-        cell_hoppings : callable, optional
-            Given the ordered primitive cell origins, return corrections in eV
-            keyed by primitive R, with axes (origin, row orbital, column orbital).
         """
         if self.verbose: print(f"\n--- Shifting Origin along Direction {surfaceDir} ---")
         invLattice = np.linalg.inv(self.lattice)
@@ -1348,6 +1345,16 @@ class System:
         
         Parameters
         ----------
+        cell_hoppings : callable, optional
+            Called once with the integer primitive-cell origins inside the
+            supercell, shape (ncells, 3), in lexicographic order. Return a
+            mapping from primitive translation tuples R to additive Hamiltonian
+            blocks in eV, each of shape (ncells, norbs_pc, norbs_pc).
+            Entry [l, i, j] corrects the hopping from orbital i in cells[l]
+            to orbital j in cells[l] + R. Folding maps both endpoints into
+            the supercell and sums contributions to the same matrix element.
+            R may extend beyond the equilibrium hopping grid. Omitted keys
+            give zero correction, and None folds the equilibrium model alone.
         additional_operators : dict, optional
             Extra arrays with the Hamiltonian shape to transform without
             attaching them to this electronic model. Returns their mapped

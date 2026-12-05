@@ -77,7 +77,7 @@ import numpy as np
 supercell_epc = epc.supercell(np.diag([4, 1, 1]))
 supercell_model = supercell_epc.electronic_model
 u = supercell_epc.phonon_model.sampleDisplacements(300, seed=7)
-snapshot = supercell_epc.makeDisplacedModel(u)
+snapshot = epc.displacedSupercell((4, 1, 1), u, omitRHam=False)
 ```
 
 `epc.supercell()` returns a new pair and transforms the coupling with exactly
