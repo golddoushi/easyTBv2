@@ -1,19 +1,21 @@
 """Electron-phonon coupling between explicit electronic and phonon models."""
 
 import copy
+from pathlib import Path
+from fileio import readHrDat
 import numpy as np
 from phonon.base import _wavevector
 from .base import EPCModel
 
 class SSHModelEPC(EPCModel):
-    """Scalar bond coupling with frozen equilibrium Rashba/exchange.
+    """Radial hopping derivatives in the electronic model's orbital basis.
 
     electronic_model and phonon_model are explicit, independent physical
     models. This object holds their coupling; neither model owns the other.
     Electronic response state and collision settings are supplied separately.
 
-    alpha_R = d H(R)/d bond_length, in eV/Angstrom, duplicated in the two spin
-    blocks. For H_ij=-t_ij and t=t0-alpha*stretch this is the usual positive alpha.
+    alpha_R = d H(R)/d bond_length, in eV/Angstrom in the full electronic basis.
+    For H_ij=-t_ij and t=t0-alpha*stretch this is the usual positive alpha.
     The directions and lattice remain those of the equilibrium structure.
     An optional beta_R (eV/Angstrom^2) adds H = H0 + alpha*s + beta*s^2/2,
     where s = d_hat^0.(u_j-u_i). This is curvature in PROJECTED stretch,
@@ -34,15 +36,20 @@ class SSHModelEPC(EPCModel):
         self.iRvec = model.iRvec.copy()
         self.lattice = model.lattice.copy()
         self.centers = model.rList.copy()
-        self.alpha_R = np.array(alpha_R, dtype=float, copy=True)
+        self.alpha_R = np.array(alpha_R, dtype=complex if np.iscomplexobj(alpha_R) else float, copy=True)
         self.beta_R = (np.zeros_like(self.alpha_R) if beta_R is None
-                       else np.array(beta_R, dtype=float, copy=True))
+                       else np.array(beta_R, dtype=complex if np.iscomplexobj(beta_R) else float, copy=True))
         if self.alpha_R.shape != model.ham_R.shape or not np.all(np.isfinite(self.alpha_R)):
             raise ValueError("SSH coefficients must match the Hamiltonian R grid")
         if self.beta_R.shape != model.ham_R.shape or not np.all(np.isfinite(self.beta_R)):
             raise ValueError("Quadratic SSH coefficients must match the Hamiltonian R grid")
         self.natoms = len(model.atomicOrbInfoList)
-        lengths, self.unit_bonds = model.bondDirection(self.iRvec)
+        self.ion_positions = np.array(model.posinfo["pos ions (cart.)"], dtype=float)
+        centers = self.ion_positions[mapping]
+        vectors = (self.iRvec @ self.lattice)[:, :, None, None] + centers.T[:, None, :] - centers.T[:, :, None]
+        lengths = np.linalg.norm(vectors, axis=1)
+        self.unit_bonds = np.divide(vectors, lengths[:, None], out=np.zeros_like(vectors),
+                                    where=lengths[:, None] > 1e-12)
         if np.any((lengths <= 1e-12) & ((self.alpha_R != 0) | (self.beta_R != 0))):
             raise ValueError("SSH coefficients on zero-length bonds must be zero")
 
@@ -55,6 +62,7 @@ class SSHModelEPC(EPCModel):
         if (model.ham_R.shape != self.alpha_R.shape
                 or not np.array_equal(model.iRvec, self.iRvec)
                 or not np.array_equal(model.iorb2iatomMap, self.orbital_atoms)
+                or not np.allclose(model.posinfo["pos ions (cart.)"], self.ion_positions, rtol=0, atol=1e-10)
                 or not np.allclose(model.lattice, self.lattice, rtol=0, atol=1e-10)
                 or not np.allclose(model.rList, self.centers, rtol=0, atol=1e-10)):
             raise ValueError("SSH reference geometry/grid/atom mapping changed; construct EPC from the equilibrium models again")
@@ -182,85 +190,41 @@ class SSHModelEPC(EPCModel):
             k[None], q, vectors_k[None], vectors_kq[None])[0]
 
     @classmethod
-    def from_files(cls, electronic_model, phonon_model, alphaR="epc", betaR=None):
-        """Read SSH derivatives, optionally including quadratic bond curvature.
+    def from_files(cls, electronic_model, phonon_model=None, alphaR="epc", betaR=None):
+        """Load radial derivatives in the model's orbital order (eV/Å and eV/Å²).
 
-        ``alpha_R`` is dH_ij/d bond_length in eV/Angstrom. Thus for the usual
-        H_ij=-t_ij and t_ij=t0_ij-alpha_ij*stretch, the file stores +alpha_ij.
-        Delta H_ij = alpha_ij d_hat^0_ij.(u_j-u_i), using equilibrium unit
-        bond vectors and Cartesian displacements. The file layout matches
-        addRashbaSOC, with spatial indices and real reciprocal coefficients.
-        All R points must exist in iRvec, and nonzero coefficients must act on
-        existing Hamiltonian bonds. Atoms are assigned through iorb2iatomMap;
-        orbital positions come from rList, with any number of s orbitals per atom.
-        Rashba and exchange are held fixed when atoms are displaced.
-        betaR optionally names a second scalar file in eV/Angstrom^2, defining
-        Delta H = alpha*s + beta*s^2/2 with s=d_hat^0.(u_j-u_i). betaR=None
-        retains the original linear model and has exactly zero Debye-Waller
-        vertex. beta is independent information; it cannot be inferred from g.
+        A seed relative to mainDir selects seed_hr.dat for scalar and full
+        spinor models, or seed.up_hr.dat and seed.dn_hr.dat for separated
+        spins. Explicit HR paths are also accepted (up then down for a pair).
+        Missing betaR specifies zero curvature.
         """
         model = electronic_model
-        iRvec, strengths, _ = model.read_scalar_bonds(alphaR)
-        quadratic = None if betaR is None else model.read_scalar_bonds(betaR)
-        n = model.norbs // 2
-        alpha = np.zeros_like(model.ham_R.real)
-        beta = np.zeros_like(alpha)
-        coupling_sets = [(iRvec, strengths)]
-        if quadratic is not None:
-            coupling_sets.append(quadratic[:2])
-        for vectors, coefficients in coupling_sets:
-            for R, value in zip(vectors, coefficients):
-                block = model.ham_R[model.iRvecIndex[tuple(R)]].reshape(2, n, 2, n)
-                existing = np.any(block != 0, axis=(0, 2))
-                if np.any((value != 0) & ~existing):
-                    raise ValueError(f"EPC coefficients at R={tuple(R)} must couple existing Hamiltonian bonds")
-        for R, value in zip(iRvec, strengths):
-            ir = model.iRvecIndex[tuple(R)]
-            alpha[ir, :n, :n] = value
-            alpha[ir, n:, n:] = value
-        if quadratic is not None:
-            for R, value in zip(quadratic[0], quadratic[1]):
-                ir = model.iRvecIndex[tuple(R)]
-                beta[ir, :n, :n] = beta[ir, n:, n:] = value
-        return cls(model, phonon_model, alpha, beta)
+        paired = getattr(model, "spinSeparated", False) and model.ispin == 2
+        channels = 2 if paired else 1
+        n = model.norbs // channels
 
-    @classmethod
-    def from_bond_files(cls, model, files, phonon_model=None):
-        """Load fitted per-checkpoint derivatives in blocked spin order."""
-        from pathlib import Path
-        if isinstance(files,(str, Path)):
-            files = [files]
-        if model.ispin == 2 and len(model._w90_chks) == 1:
-            raise ValueError('A spinor checkpoint requires spinor EPC data; this loader supports scalar and collinear exports')
-        if len(files) != len(model._w90_chks):
-            raise ValueError('Supply one SSH coefficient file per model spin channel')
-        alpha = np.zeros_like(model.ham_R.real)
-        for s,(filename,chk) in enumerate(zip(files,model._w90_chks)):
-            with np.load(filename,allow_pickle=False) as data:
-                if (str(data['units'])!='eV/Angstrom' or str(data['gauge'])!=chk.id
-                        or not np.allclose(data['lattice'],model.lattice,atol=1e-8,rtol=0)
-                        or not np.allclose(data['positions'],model.posinfo['pos ions (cart.)'],atol=1e-8,rtol=0)
-                        or not np.array_equal(data['orbital_atoms'],model.iorb2iatomMap[:chk.num_wann])
-                        or (len(files)==2 and int(data['spin'])!=s+1)):
-                    raise ValueError(f'SSH coefficients and Wannier frame disagree: {filename}')
-                bonds,values = data['bonds'],data['alpha']
-                n = chk.num_wann
-                if (bonds.shape != (len(bonds),3) or bonds.dtype.kind not in 'iu'
-                        or len(set(map(tuple,bonds))) != len(bonds) or values.shape!=(len(bonds),n,n)):
-                    raise ValueError('Invalid SSH coefficient dimensions')
-                block = slice(s*n,(s+1)*n)
-                for r,h in zip(bonds,values):
-                    if tuple(r) not in model.iRvecIndex:
-                        raise ValueError(f'SSH bond {r} outside electronic lattice grid')
-                    alpha[model.iRvecIndex[tuple(r)],block,block] = h
-        result = cls(model,phonon_model,alpha)
-        # The fit uses the ionic bond, including its cell translation, for all
-        # orbital pairs on the same two atoms.
-        centers = np.asarray(model.posinfo['pos ions (cart.)'])[result.orbital_atoms].T
-        vectors = (result.iRvec @ result.lattice)[:,:,None,None] + centers[:,None,:] - centers[:,:,None]
-        lengths = np.linalg.norm(vectors,axis=1,keepdims=True)
-        result.unit_bonds = np.divide(vectors,lengths,out=np.zeros_like(vectors),where=lengths>1e-12)
-        return result
+        def load(source):
+            if isinstance(source, (str, Path)):
+                if str(source).endswith("_hr.dat"):
+                    paths = [Path(source)]
+                else:
+                    suffixes = (".up_hr.dat", ".dn_hr.dat") if paired else ("_hr.dat",)
+                    paths = [Path(model.mainDir) / (str(source) + suffix) for suffix in suffixes]
+            else:
+                paths = list(source)
+            if len(paths) != channels:
+                raise ValueError(f"Expected {channels} SSH HR file(s) per derivative")
+            result = np.zeros(model.ham_R.shape, dtype=complex)
+            for spin, path in enumerate(paths):
+                data = readHrDat(path, expectedNorbs=n, requireComplete=True,
+                                 requireUnitDegeneracies=True, requireReciprocal=True,
+                                 allowedRvecs=model.iRvec)
+                indices = [model.iRvecIndex[tuple(r)] for r in data["iRvec"]]
+                block = slice(spin*n, (spin+1)*n)
+                result[indices, block, block] = data["ham_R"]
+            return result if result.imag.any() else result.real.copy()
+
+        return cls(model, phonon_model, load(alphaR), None if betaR is None else load(betaR))
 
     def _frozen_hoppings(self,t,cells,u):
         """Return SSH hopping corrections for the cell_hoppings folding callback.

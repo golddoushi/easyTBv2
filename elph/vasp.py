@@ -169,7 +169,6 @@ class CartesianChannel:
         self.export = WannelphH5(filename, chk, len(model.atomicOrbInfoList), energies, spin)
         self.path, self.k = self.export.path, self.export.k
         self.spin, self.nw = self.export.spin, self.export.nw
-        self.gauge = chk.id
         nk = len(self.k)
         geometry = self.path.with_name('POSCAR')
         if geometry.is_file():
@@ -212,7 +211,7 @@ class CartesianChannel:
             yield r, coeff[r]*weight
 
     def fit(self, model, excluded):
-        """Fit independent real radial slopes on the nearest shell of each atom pair.
+        """Fit radial slopes on the nearest shell of each atom pair.
 
         Each orbital pair has its own coefficients. Compress the linear least
         squares system by QR after each ket slab, keeping the target norm so the
@@ -257,6 +256,7 @@ class CartesianChannel:
                                    design_q=design_q, r=np.empty((0,len(bonds))),
                                    y=np.empty((0,len(rows)*len(cols)))))
         target_norm2 = 0.
+        spinor = model.ispin == 2 and not model.spinSeparated
         for ik, slab in enumerate(self.export.vertices()):
             k = self.k[ik]
             endpoints = (self.indices[ik] + self.indices[keep]) % self.mesh
@@ -269,13 +269,15 @@ class CartesianChannel:
                 design = (group['design_q'] * np.exp(2j*np.pi*(bonds @ k))).reshape(-1,len(bonds))
                 target = targets[:,group['active']][:,:,:,group['rows']][...,group['cols']]
                 target = target.reshape(len(design), -1)
-                qmat, group['r'] = np.linalg.qr(
-                    np.vstack([group['r'], design.real, design.imag]), mode='reduced')
-                group['y'] = qmat.T @ np.vstack([group['y'], target.real, target.imag])
+                if not spinor:
+                    design = np.vstack((design.real, design.imag))
+                    target = np.vstack((target.real, target.imag))
+                qmat, group['r'] = np.linalg.qr(np.vstack((group['r'], design)), mode='reduced')
+                group['y'] = qmat.conj().T @ np.vstack((group['y'], target))
 
         bonds = np.array(sorted({tuple(r) for group in groups for r in group['bonds']}))
         index = {tuple(r): i for i,r in enumerate(bonds)}
-        alpha = np.zeros((len(bonds),self.nw,self.nw))
+        alpha = np.zeros((len(bonds),self.nw,self.nw), dtype=complex if spinor else float)
         ranks = []
         for group in groups:
             coefficients, _, rank, _ = np.linalg.lstsq(group['r'], group['y'], rcond=1e-10)
@@ -286,27 +288,26 @@ class CartesianChannel:
             group['block'] = np.ix_(indices,group['rows'],group['cols'])
             alpha[group['block']] = coefficients.reshape(len(indices),len(group['rows']),len(group['cols']))
         reverse = [index[tuple(-r)] for r in bonds]
-        alpha = (alpha + alpha[reverse].transpose(0,2,1))/2
+        alpha = (alpha + alpha[reverse].conj().transpose(0,2,1))/2
         residual2 = target_norm2
         for group in groups:
             predicted = group['r'] @ alpha[group['block']].reshape(len(group['bonds']),-1)
             residual2 += np.linalg.norm(predicted)**2 - 2*np.vdot(group['y'], predicted).real
         residual = np.sqrt(max(0.,residual2)/target_norm2) if target_norm2 else 0.
-        return dict(bonds=bonds, alpha=alpha, lattice=lattice, gauge=self.gauge,
-                    rank=sum(ranks), relative_residual=residual, units='eV/Angstrom',
-                    spin=self.spin or 0, orbital_atoms=atoms, positions=positions)
+        return dict(bonds=bonds, alpha=alpha, rank=sum(ranks),
+                    relative_residual=residual, spin=self.spin)
 
 class VaspWannierCartesianEPC(EPCModel):
     """Direct Cartesian export in the native System_w90 checkpoint gauge."""
     def __init__(self, model, directory, *, phonon_model=None, spin_channel=None):
         checkpoints = model._w90_chks
-        if model.ispin == 2 and len(checkpoints) == 1:
-            raise ValueError('A spinor checkpoint requires spinor EPC data')
         super().__init__(model, phonon_model)
         self.preferredKBatchSize = 1
         self.channels = [CartesianChannel(directory, chk, model, model._w90_dft_eigenvalues[i],
                                           i+1 if len(checkpoints)==2 else spin_channel)
                          for i,chk in enumerate(checkpoints)]
+        if model.ispin == 2 and len(checkpoints) == 1 and self.channels[0].export.nspin != 1:
+            raise ValueError('A spinor model requires one full-spinor Cartesian vertex')
         self.provenance = {'files':[str(c.path) for c in self.channels]}
         self.capabilities = {'linear': True, 'quadratic': False,
                              'general_hessian': {'available': False, 'status': 'unknown'}}
