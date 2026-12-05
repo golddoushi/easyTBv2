@@ -38,29 +38,33 @@ def setDisplacedSupercell(model, supercell, displacements=None, *, epc_model=Non
     from copy import deepcopy
     from pathlib import Path
     from elph import SSHModelEPC, VaspWannierCartesianEPC
-    matrix = np.asarray(supercell)
-    if matrix.shape == (3,):
-        matrix = np.diag(matrix)
-    elif matrix.shape == (9,):
-        matrix = matrix.reshape(3, 3)
-    if matrix.shape != (3, 3) or matrix.dtype.kind not in 'iu' or np.linalg.det(matrix) <= 0:
+    # validate the supercell transform matrix
+    Tmatrix = np.asarray(supercell)
+    if Tmatrix.shape == (3,):
+        Tmatrix = np.diag(Tmatrix)
+    elif Tmatrix.shape == (9,):
+        Tmatrix = Tmatrix.reshape(3, 3)
+    if Tmatrix.shape != (3, 3) or Tmatrix.dtype.kind not in 'iu' or np.linalg.det(Tmatrix) <= 0:
         raise ValueError('Expected a positive-volume integer supercell matrix')
+
+    # epc models are exclusive
     sources = sum(s is not None for s in (cartesian, ssh, epc_model))
     if sources > 1 or bool(sources) != (displacements is not None):
         raise ValueError('A distortion requires one EPC model and a displacement array or file')
-    if cartesian is not None:
-        epc_model = VaspWannierCartesianEPC(model, cartesian)
-    if ssh is not None:
-        epc_model = SSHModelEPC.from_bond_files(model, ssh)
-    if epc_model is None:
+    
+    if cartesian is not None: epc_model = VaspWannierCartesianEPC(model, cartesian)
+    
+    if ssh is not None: epc_model = SSHModelEPC.from_bond_files(model, ssh)
+    
+    if epc_model is None: # without epc
         result = deepcopy(model)
-        result.make_supercell(matrix, omitRHam=omitRHam)
-    else:
+        result.make_supercell(Tmatrix, omitRHam=omitRHam)
+    else: # with epc model
         if epc_model.electronic_model is not model:
             raise ValueError('EPC and supercell must share the same equilibrium model')
         if isinstance(displacements, (str, Path)):
             displacements = np.loadtxt(displacements, ndmin=2)
-        result = epc_model.displacedSupercell(matrix, displacements, omitRHam=omitRHam)
+        result = epc_model.displacedSupercell(Tmatrix, displacements, omitRHam=omitRHam)
     return result, model.mainDir
 
 def setModel():
@@ -205,12 +209,12 @@ def setFrozenChain(displacement=0., *, g=1., K=1., pattern=(1.,)):
     from elph import SSHModelEPC
     weights = np.asarray(pattern, dtype=float)
     model, _ = setToymodel("chain_2sites")
-    epc = SSHModelEPC.from_files(model, None, betaR="epc2")
-    epc.alpha_R *= g
-    epc.beta_R *= K
-    u = np.zeros((weights.size * epc.natoms, 3))
+    epc_model = SSHModelEPC.from_files(model, None, betaR="epc2")
+    epc_model.alpha_R *= g
+    epc_model.beta_R *= K
+    u = np.zeros((weights.size * epc_model.natoms, 3))
     u[1::2, 0] = displacement * weights
-    return setDisplacedSupercell(model, (weights.size, 1, 1), u, epc_model=epc, omitRHam=False)
+    return setDisplacedSupercell(model, (weights.size, 1, 1), u, epc_model=epc_model, omitRHam=False)
 
 def setToymodel(name):
     paramReader.readGlobalConst()
