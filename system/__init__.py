@@ -1821,6 +1821,11 @@ class System:
         requires another System represented in the same local basis but with the magnetic orientation reversed:
         .. math:: H_{\rm XC}=[H(\mathbf m)-H(-\mathbf m)]/2.
 
+        ``collinear spin difference``
+        uses paired, equally ordered up/down orbital projections and a collinear
+        reference along z. Subtract separately stored SOC, then use
+        :math:`(H_\uparrow-H_\downarrow)\sigma_z/2` at every translation.
+
         ``pauli estimate``
         retain the spin-traceless Pauli part of the Hamiltonian over the
         complete real-space grid. Cannot distinguish exchange from SOC or
@@ -1875,6 +1880,19 @@ class System:
                 overlap_error=np.max(np.abs(self.overlap_R-reversed_overlap_R))
                 assert overlap_error<1e-8, f"the two models use different overlap matrices, max difference {overlap_error:.3e}"
             self.exchange_R=0.5*(self.ham_R-reversed_ham_R)
+        elif provenance == "collinear spin difference":
+            # Use matched collinear orbital projections, including any frozen
+            # spin-dependent EPC. Exclude the independently projected SOC.
+            if self.ispin != 2 or not getattr(self, "spinSeparated", False):
+                raise ValueError("Collinear exchange requires paired spin channels")
+            h = self.ham_R if self.soc_R is None else self.ham_R - self.soc_R
+            n = self.norbs // 2
+            if np.max(np.abs(h[:, :n, n:])) > 1e-9 or np.max(np.abs(h[:, n:, :n])) > 1e-9:
+                raise ValueError("Residual spin mixing after subtracting SOC")
+            split = (h[:, :n, :n] - h[:, n:, n:]) / 2
+            self.exchange_R = np.zeros_like(h)
+            self.exchange_R[:, :n, :n] = split
+            self.exchange_R[:, n:, n:] = -split
         elif provenance == "pauli estimate":
             self.exchange_R=self._spinPauliPart()
         else:

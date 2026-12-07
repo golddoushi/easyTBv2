@@ -3,7 +3,7 @@ import numpy as np
 from system import System_omx, System_w90, System_tb
 from fileio import DOSCAR
 
-def setWannierModel(seeds, soi=None):
+def setWannierModel(seeds, soi=None, *, getAA=False):
     """Initialize one scalar or spinor seed, or a pair of collinear checkpoints in up/down order."""
     from pathlib import Path
     from fileio import W90WIN
@@ -21,7 +21,7 @@ def setWannierModel(seeds, soi=None):
         raise ValueError('Paired Wannier seeds must be ordered up then down')
     directory = str(paths[0].parent)
     model = System_w90(directory, hamR=paths[0].name, projections=wins[0].projections,
-                       getAA=False, ispin=2 if paired or wins[0].spinors else 1, spinSeparated=paired,
+                       getAA=getAA, ispin=2 if paired or wins[0].spinors else 1, spinSeparated=paired,
                        spinSeeds=list(map(str, paths)) if paired else None)
     if soi:
         model.includeSOCFromSOI(str(Path(soi).resolve()))

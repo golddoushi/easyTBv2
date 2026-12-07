@@ -26,7 +26,8 @@ class EPCModel(ABC):
         """Build a frozen snapshot; displacement rows are cell-major, then atom.
 
         Band-only construction skips Hamiltonian derivative matrices. Response
-        construction moves point-orbital centers and refreshes those matrices.
+        construction moves orbital centers and refreshes those matrices. For
+        an MMN-derived position operator, freeze all other position elements.
         """
         import copy
         Tmatrix = np.asarray(matrix)
@@ -41,15 +42,8 @@ class EPCModel(ABC):
         if u.shape != (ncells*nat,3) or np.iscomplexobj(u) or not np.isfinite(u).all():
             raise ValueError(f'Expected {ncells*nat} finite Cartesian displacement rows in Angstrom')
         self.validate()
-        if not omitRHam:
-            if model.AA_R_W is None:
-                raise ValueError("Frozen response requires a point-orbital position operator")
-            onsite = model.iRvecIndex[(0, 0, 0)]
-            indices = np.arange(model.norbs)
-            expected = np.zeros_like(model.AA_R_W)
-            expected[onsite][:, indices, indices] = model.rList
-            if not np.allclose(model.AA_R_W, expected, atol=1e-10, rtol=0):
-                raise NotImplementedError("Frozen response requires diagonal point-orbital positions")
+        if not omitRHam and model.AA_R_W is None:
+            raise ValueError("Frozen response requires a position operator")
         snapshot = copy.deepcopy(model)
         snapshot.make_supercell(Tmatrix, omitRHam=True, cell_hoppings=lambda cells:
                                 self._frozen_hoppings(Tmatrix, cells, u.reshape(ncells,nat,3)))

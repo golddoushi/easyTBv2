@@ -34,7 +34,7 @@ class ElectronicResponse(ElectronicTensorView, ElectronicAlgebra):
 
     def __init__(self, *, electronic=None, states=None, preparedCollision=None,
                  electronic_stages=(), velocityProjectionList=(),
-                 highOrderVelocity=False, highOrderDipole=False, exchangeVelocity=False,
+                 highOrderVelocity=False, highOrderDipole=False, exchangeVelocity=False, orderedVelocityDerivative=False,
                  **settings):
         from .electronic_stages import Calculator, Velocity
         if preparedCollision is not None:
@@ -56,6 +56,7 @@ class ElectronicResponse(ElectronicTensorView, ElectronicAlgebra):
         velocity = Velocity(states=states, electronic=electronic,
             velocityProjectionList=velocityProjectionList,
             highOrderVelocity=highOrderVelocity or highOrderDipole,
+            orderedVelocityDerivative=orderedVelocityDerivative,
             exchangeVelocity=exchangeVelocity)
         electronic = velocity.electronic
         self._electronic_stage_options = dict(settings,

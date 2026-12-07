@@ -2927,9 +2927,9 @@ class InverseFaradayTorque_LG_DM(DensityMatrixResponse):
         --------
         - chi_IFT[ifermi, iomega, ialpha_drive1, ialpha_drive2, ibeta_measure] : np.ndarray(dtype=complex)
         '''
-        highOrderVelocity = bool(kwarg.pop("highOrderVelocity", False) or fullCovariantDerivative)
-        super().__init__(electronic_stages=(Dipole, SpinExchangeTorque, OrbitalTorque,), velocityProjectionList=velocityProjectionList,
-                         highOrderVelocity=highOrderVelocity,
+        stages = (Dipole, SpinExchangeTorque) if ife_type == "spin" else (Dipole, SpinExchangeTorque, OrbitalTorque)
+        super().__init__(electronic_stages=stages, velocityProjectionList=velocityProjectionList,
+                         orderedVelocityDerivative=fullCovariantDerivative,
                          spinTorqueProjectionList=torqueProjectionList,
                          orbitalTorqueProjectionList=torqueProjectionList, **kwarg)
         self.fullCovariantDerivative = bool(fullCovariantDerivative)
