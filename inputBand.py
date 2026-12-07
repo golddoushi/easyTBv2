@@ -137,7 +137,7 @@ def main():
     if options.seeds and len(options.seeds)>2: p.error('Supply one or two seeds')
     if options.soi and len(options.seeds or [])!=2: p.error('--soi requires two collinear seeds')
     if options.compare and not options.eigenval: p.error('--compare requires --eigenval')
-    if options.kpoints and not options.kpoints.read_text().splitlines()[2].lower().startswith('r'):
+    if options.kpoints and not options.kpoints.read_text().splitlines()[2].strip().lower().startswith('r'):
         p.error('--kpoints requires an explicit reciprocal list')
     
     # select the route to construct (primitive) model
