@@ -22,13 +22,14 @@ def read_bands(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("native", type=Path, help="Section 7 native results directory")
+    parser.add_argument("native", type=Path, help="Native results directory")
     parser.add_argument("--cases", nargs="+", default=["L+0.0025", "L+0.005", "L+0.010"])
+    parser.add_argument("--routes", nargs="+", default=["cart", "ssh"])
     args = parser.parse_args()
     base = read_bands(args.native / "base/comparison.csv")
     rows = []
     for case in args.cases:
-        for route in ("cart", "ssh"):
+        for route in args.routes:
             path = args.native / case / route / "comparison.csv"
             moved = read_bands(path)
             if moved.keys() != base.keys():
