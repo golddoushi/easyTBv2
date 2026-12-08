@@ -5,24 +5,25 @@ from pathlib import Path
 
 import numpy as np
 
-def scatter_plots(directory, values, mu, omega, diagonal, cases):
+def scatter_plots(directory, values, mu, omega, diagonal, cases, heating=False):
     from matplotlib.figure import Figure
     colors = ("#475569", "#0072B2", "#D55E00", "#009E73")
     markers = ("o", "s", "^", "D")
     for m, w in np.ndindex(len(mu), len(omega)):
-        fig = Figure(figsize=(8, 8), layout="constrained")
-        axes = fig.subplots(2, 2)
-        for row, quantity in enumerate(("Total torque", "Displacement shift")):
+        fig = Figure(figsize=(8, 4.4 if heating else 8), layout="constrained")
+        rows = (("Heating shift from T0K", "T0K"),) if heating else (("Total torque", None), ("Displacement shift", "base"))
+        axes = fig.subplots(len(rows), 2, squeeze=False)
+        for row, (quantity, baseline) in enumerate(rows):
             for col, part in enumerate(("real", "imag")):
                 ax = axes[row, col]
                 residuals = []
                 for i, case in enumerate(cases):
-                    if row and case == "base":
+                    if case == baseline or (heating and case =="base"):
                         continue  # zero by definition
                     x, y = (values[route, case][m, w] for route in (".", "cart"))
-                    if row:
-                        x = x - values[".", "base"][m, w]
-                        y = y - values["cart", "base"][m, w]
+                    if baseline:
+                        x = x - values[".", baseline][m, w]
+                        y = y - values["cart", baseline][m, w]
                     x, y = getattr(x, part), getattr(y, part)
                     residuals.append(y - x)
                     ax.scatter(x, y, s=28, alpha=0.75,
@@ -41,7 +42,8 @@ def scatter_plots(directory, values, mu, omega, diagonal, cases):
         fig.suptitle(f"Fe torque per atom · {position} position matrix\n"
                      f"ℏω = {omega[w]:g} eV, μ = {mu[m]:g} eV   |   μB eV/(V/Å)²")
         suffix = "" if len(mu) * len(omega) == 1 else f"_mu{m}_omega{w}"
-        fig.savefig(directory / f"ift_scatter{suffix}.svg")
+        stem = "ift_heating_scatter" if heating else "ift_scatter"
+        fig.savefig(directory / f"{stem}{suffix}.svg")
 
 
 def compare(args):
@@ -105,6 +107,8 @@ def compare(args):
                 record(case, "heating_from_T0K", values[".", case] - values[".", "T0K"],
                        values["cart", case] - values["cart", "T0K"])
     scatter_plots(root / args.out, values, mu, omega, diagonal, args.cases)
+    if args.zg:
+        scatter_plots(root / args.out, values, mu, omega, diagonal, args.cases, heating=True)
 
 
 if __name__ == "__main__":
