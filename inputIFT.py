@@ -18,12 +18,14 @@ def torque_tensor(params):
 def calculate(model, grid, args):
     mesh = np.asarray(model.mp_grid)
     minimum = np.where(mesh > 1, mesh + 1, 1)
+    if args.fft_grid and model.overlap:
+        raise ValueError("--fft-grid requires an orthonormal model")
     if np.any(grid < minimum):
         raise ValueError(f"Use a grid at least {minimum.tolist()} for this model")
     params = {"fermi": model.fermi + np.asarray(args.mu), "omega": args.omega,
               "eta": args.eta, "mag type": "spin", "full covariant derivative": True,
               "collisionSpecification": CollisionSpecification("crta", constantLinewidth=args.eta)}
-    job = BZGridTask(model, torque_tensor, params, grid, ncores=args.workers, 
+    job = BZGridTask(model, torque_tensor, params, grid, FastGrid=args.fft_grid, ncores=args.workers, 
                      parallelBackend="thread" if sys.platform=="win32" else "process")
     return np.mean(job.results, axis=0)
 
@@ -46,6 +48,7 @@ def main():
     parser.add_argument("--mu", type=float, nargs="+", default=[0.], help="Offsets from model Fermi energy in eV")
     parser.add_argument("--eta", type=float, default=.06582, help="CRTA linewidth in eV")
     parser.add_argument("--grid", type=int, nargs=3, help="BZ sampling in the selected cell")
+    parser.add_argument("--fft-grid", type=int, nargs=3, help="FFT points per offset task, each dividing --grid")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--subdir", type=Path, default=Path("IFT"))
     args = parser.parse_args()

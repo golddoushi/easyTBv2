@@ -83,6 +83,7 @@ class BZGridTask:
                  taskFunc,
                  args:dict,
                  BZGrid:np.ndarray|tuple|list,
+                 FastGrid:np.ndarray|tuple|list,
                  BZSymm=False,
                  mode="run",
                  ncores:int=1,
@@ -110,6 +111,9 @@ class BZGridTask:
             Every generated task passes its own ``q / BZGrid`` as ``kOffset`` to
             the task function; this is the sole representation of the FFT-mesh
             offset.
+        - FastGrid : optional integer triple
+            Use this FFT size per offset task. It must divide BZGrid. Submeshes
+            smaller than the hopping range require a solver that sums aliased R blocks.
         - mode : "run" | "show"
             "run" to run the tasks directly, ortherwise, only show the grid info.
         - ncores : int
@@ -141,18 +145,22 @@ class BZGridTask:
             if ncores > 1:
                 print("Calculation requires one complete BZ mesh; independent offset workers are disabled")
         else:
-            FastGrid=np.zeros(3,dtype=int)
-            for icomp, comp in enumerate(model.mp_grid):
-                if comp>1:
-                    FastGrid[icomp]=comp+1
-                elif comp==1:
-                    FastGrid[icomp]=1
-                else:
-                    raise RuntimeError(f"FFT grid is zero {FastGrid=}")
-            for icomp in range(3):
-                for extra_size in range(BZGrid[icomp]-FastGrid[icomp]+1):
-                    if BZGrid[icomp]%FastGrid[icomp]==0: break
-                    FastGrid[icomp]+=1
+            if FastGrid is not None: # set FastGrid by hand
+                FastGrid = np.asarray(FastGrid)
+                print(f"{FastGrid=} is set by hand, it is your responbility to ensure the compatibility to {BZGrid=}.")
+            else: # automatically set minimal FastGrid which do not need aliased R blocks
+                FastGrid=np.zeros(3,dtype=int)
+                for icomp, comp in enumerate(model.mp_grid):
+                    if comp>1:
+                        FastGrid[icomp]=comp+1
+                    elif comp==1:
+                        FastGrid[icomp]=1
+                    else:
+                        raise RuntimeError(f"FFT grid is zero {FastGrid=}")
+                for icomp in range(3):
+                    for extra_size in range(BZGrid[icomp]-FastGrid[icomp]+1):
+                        if BZGrid[icomp]%FastGrid[icomp]==0: break
+                        FastGrid[icomp]+=1
 
         self.QGrid=np.array([max([x,1]) for x in np.array(BZGrid)//FastGrid])
 
