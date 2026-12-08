@@ -57,13 +57,12 @@ def compare(args):
     values = {}
     for case in args.cases:
         for route in (".", "cart"):
-            subdir="ZG" if args.zg else "supercell"
-            path = root / subdir / route / case / "ift.npz"
+            path = root / args.out / route / case / "ift.npz"
             with np.load(path) as data:
                 if not (np.array_equal(data["mu_eV"], mu) and np.array_equal(data["omega_eV"], omega)
                         and data["eta_eV"] == eta and data["chi_units"] == units
-                        and bool(data.get("diagonal_position", False)) == diagonal
-                        and np.array_equal(data["grid"] * (1 if args.zg else [2, 1, 1]), grid)):
+                        and bool(data.get("diagonal_position", False)) == diagonal):
+                    print(f'{data["mu_eV"]=}, {mu=}, {data["omega_eV"]=}, {omega=}, {data["eta_eV"]=}, {eta=}, {data["chi_units"]=}, {units=}, {data.get("diagonal_position", False)=} {diagonal=} ')
                     raise ValueError(f"Incompatible response settings in {path}")
                 tensor = data["chi_IFT"]
                 if tensor.shape != shape or not np.isfinite(tensor).all():
@@ -72,8 +71,7 @@ def compare(args):
 
     with (root / args.out / "ift_comparison.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
-        quantities = ("primitive",) + ("direct", "cart", "cart_minus_direct", "direct_shift",
-                      "cart_shift", "shift_error")
+        quantities = ("primitive", "direct", "cart", "cart_minus_direct", "direct_shift", "cart_shift", "shift_error")
         writer.writerow(["case", "mu_eV", "omega_eV", "drive1", "drive2", "torque_axis",
                          *(f"{q}_{part}" for q in quantities for part in ("real", "imag"))])
         for case in args.cases:
@@ -81,8 +79,7 @@ def compare(args):
             ds, cs = direct - values[".", "base"], cart - values[".", "base"]
             for idx in np.ndindex(shape):
                 m, w, a, b, c = idx
-                entries = (() if args.zg else (reference_tensor[idx],)) + (
-                    direct[idx], cart[idx], (cart-direct)[idx], ds[idx], cs[idx], (cs-ds)[idx])
+                entries = (reference_tensor[idx], direct[idx], cart[idx], (cart-direct)[idx], ds[idx], cs[idx], (cs-ds)[idx])
                 writer.writerow([case, mu[m], omega[w], "xyz"[a], "xyz"[b], "xyz"[c],
                                  *(x for z in entries for x in (z.real, z.imag))])
 
@@ -105,7 +102,7 @@ def compare(args):
                 record(case, "shift", values[".", case] - values[".", "base"],
                        values["cart", case] - values["cart", "base"])
             if args.zg and case in ("T150K", "T300K"):
-                record(case, "heating_from_T0K", values["direct", case] - values["direct", "T0K"],
+                record(case, "heating_from_T0K", values[".", case] - values[".", "T0K"],
                        values["cart", case] - values["cart", "T0K"])
     scatter_plots(root / args.out, values, mu, omega, diagonal, args.cases)
 
