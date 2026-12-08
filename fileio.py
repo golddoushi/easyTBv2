@@ -1369,56 +1369,31 @@ class W90SOI:
             Maximum error in
             ``A[j,s,s'] == A[j,s',s].conj().T``.
         '''
+        filename = str(filename)
         if not filename.endswith('.soi'):
             filename += '.soi'
+        with open(filename, 'rb') as fin:
+            if fin.read(8) != b'VSOIBIN1':
+                raise ValueError(f"{filename}: expected binary SOI file (VSOIBIN1)")
+            dims = np.fromfile(fin, dtype='<i4', count=2)
+            if len(dims) != 2 or min(dims) < 1:
+                raise ValueError(f"{filename}: invalid SOI dimensions")
+            self.nbands, self.nkpts = map(int, dims)
+            self.ncomponents, self.nspins = 3, 2
+            block_size = 12 * self.nbands**2
+            expected = 16 + self.nkpts * (24 + 16 * block_size)
+            if fin.seek(0, 2) != expected:
+                raise ValueError(f"{filename}: expected {expected} bytes")
+            fin.seek(16)
+            self.kpt_list = np.fromfile(fin, '<f8', 3*self.nkpts).reshape(-1, 3)
+            raw = np.fromfile(fin, '<c16').reshape(
+                self.nkpts, 3, 2, 2, self.nbands, self.nbands)
+            # Fortran writes bra band, ket band, bra spin, ket spin, j (fastest first).
+            self.data = raw.transpose(0, 1, 3, 2, 5, 4)
 
-        with open(filename,'r') as fin:
-            self.comment=fin.readline().strip()
-            assert "VASP PAW orbital SOC v3:" in self.comment, (
-                    f"{filename} was written by the legacy LWRITE_SOI "
-                    "patch, whose PAW projector contraction and Cartesian "
-                    "SOC decomposition were incorrect. Rebuild VASP with "
-                    "the current patch and regenerate this file."
-            )
-                
-            header=fin.readline().split()
-            assert len(header)==4, f"invalid header in {filename}: {header}"
-            self.nbands,self.nkpts,self.ncomponents,self.nspins=map(int,header)
-            assert self.ncomponents==3, f"{filename} must contain three Cartesian components, found {self.ncomponents}"
-            assert self.nspins==2, f"{filename} must contain two spin channels, found {self.nspins}"
-
-            self.kpt_list=np.empty((self.nkpts,3),dtype=float)
-            self.data=np.empty((self.nkpts,self.ncomponents,self.nspins,self.nspins,self.nbands,self.nbands),dtype=complex)
-
-            for ikpt in range(self.nkpts):
-                for icomponent in range(self.ncomponents):
-                    for ispin_bra in range(self.nspins):
-                        for ispin_ket in range(self.nspins):
-                            block_header=fin.readline().split()
-                            assert len(block_header)==7, f"invalid block header in {filename}: {block_header}"
-                            block_index=tuple(map(int,block_header[:4]))
-                            expected=(ikpt+1,icomponent+1,ispin_bra+1,ispin_ket+1)
-                            assert block_index==expected, f"unexpected block order in {filename}: {block_index}, expected {expected}"
-                            kpt=np.array(block_header[4:],dtype=float)
-                            if icomponent==0 and ispin_bra==0 and ispin_ket==0:
-                                self.kpt_list[ikpt]=kpt
-                            else:
-                                assert np.allclose(kpt,self.kpt_list[ikpt],atol=1e-12,rtol=0), f"inconsistent k point in block {block_index}"
-
-                            matrix=self.data[ikpt,icomponent,ispin_bra,ispin_ket]
-                            for _ in range(self.nbands*self.nbands):
-                                fields=fin.readline().split()
-                                assert len(fields)==4, f"invalid matrix entry in {filename}: {fields}"
-                                ibra,iket=int(fields[0])-1,int(fields[1])-1
-                                assert (0<=ibra<self.nbands and 0<=iket<self.nbands), f"band index outside the header range in {filename}"
-                                matrix[ibra,iket]=(float(fields[2])+1j*float(fields[3]))
-
-            assert not any(line.strip() for line in fin), (
-                f"unexpected trailing data in {filename}"
-            )
-
-        hermitian_partner=self.data.conj().transpose(0,1,3,2,5,4)
-        self.hermiticity_error=np.max(np.abs(self.data-hermitian_partner))
+        self.hermiticity_error = max(
+            np.max(np.abs(block - block.transpose(0, 2, 1, 4, 3).conj()))
+            for block in self.data)
         print(f"SOI file {filename} has been read: {self.nbands} bands, {self.nkpts} k points; "
               f"Hermiticity error {self.hermiticity_error:.3e} eV")
 
