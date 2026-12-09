@@ -55,8 +55,8 @@ Start with an empty `WORK`. The commands below link the licensed POTCAR into eac
 | Prepared path | Purpose |
 |---|---|
 | `bands/primitive_cell/` | Primitive DFT inputs for the two folded branches along Γ–F–P–Γ (122 primitive momenta) |
-| `scf_supercells/{base,L+0.0025,L+0.005,L+0.010}/` | Two-atom SCFs and Cartesian displacement files in Å |
-| `bands/supercells/{base,L+0.0025,L+0.005,L+0.010}/` | Fixed-density DFT path inputs for the same four geometries |
+| `scf_supercells/{base,L+0.0025,L+0.005,L+0.010,L+0.100,L+0.150}/` | Two-atom SCFs and Cartesian displacement files in Å |
+| `bands/supercells/{base,L+0.0025,L+0.005,L+0.010,L+0.100,L+0.150}/` | Fixed-density DFT path inputs for the same six geometries |
 | `bands/supercells/KPOINTS` | The 61 supercell momenta for DFT and EPC |
 
 The primitive lattice rows are
@@ -196,7 +196,7 @@ The unified schema is `potential-wannier/wannelph/2`. The root contains `nspin`.
 ## 6. Run independent DFT on the displaced supercells and compare equilibrium and displaced supercell bands along the path
 
 ```bash
-for case in base L+0.0025 L+0.005 L+0.010; do
+for case in base L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150; do
     mkdir -p "$WORK/scf_supercells/$case"
     cd "$WORK/scf_supercells/$case"
     ln -s ../INCAR
@@ -214,7 +214,7 @@ The magnetic moment remains approximately 4 μB per two-atom cell. Preserve each
 
 ```bash
 P="$WORK/bands/supercells"
-for case in base L+0.0025 L+0.005 L+0.010; do
+for case in base L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150; do
     mkdir -p "$P/$case"
     cd "$P/$case"
     ln -s "$WORK/scf_supercells/$case/CHGCAR"
@@ -233,7 +233,7 @@ done
 band=("$PY" "$REPO/inputBand.py" --seeds "$WANNIER/wannier90.1" "$WANNIER/wannier90.2"
       --kpoints "$P/KPOINTS" --supercell 2 1 1 --workers 8 --compare --compare-max-ev 10)
 "${band[@]}" --eigenval "$P/base/EIGENVAL" --subdir "$P/native/base"
-for case in L+0.0025 L+0.005 L+0.010; do
+for case in L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150; do
     for route in cart ssh; do
         if [ "$route" = cart ]; then
             coupling=(--cartesian-epc "$EPC")
@@ -260,12 +260,12 @@ Open `$P/native/band_shifts.csv` and filter by displacement case, route, spin an
 
 ## 7. Compute the optical exchange torque from independent DFT and Wannier calculations
 
-Use the one-Fe primitive cell and the four **2×1×1** geometries from section 6. In each displaced cell the two Fe atoms move in opposite directions along Cartesian [011]. The case label gives the displacement magnitude of **each** Fe in Å. For this calculation the magnetization lies along Cartesian +z.
+Use the one-Fe primitive cell and the six **2×1×1** geometries from section 6. In each displaced cell the two Fe atoms move in opposite directions along Cartesian [011]. The case label gives the displacement magnitude of **each** Fe in Å. The 0.100 and 0.150 Å cases test the linear EPC model at amplitudes comparable to large individual ZG displacements. Both use the same single displacement pattern as the smaller cases. For this calculation the magnetization lies along Cartesian +z.
 
 Use the primitive Wannier data from section 3. For each two-atom cell, solve for the collinear Bloch states at its converged charge density and project them onto the same Fe `s;p;d` shells, enabling `LWRITE_SOI=T` and runs fixed-charge VASP and Wannier90. Its supercell INCAR requests 40 DFT bands and 18 Wannier orbitals per spin, a 6×12×12 mesh, and the energy windows in section 3. Keep `LSORBIT` off in VASP. The Python model adds the projected SOC once.
 
 ```bash
-for case in base L+0.0025 L+0.005 L+0.010; do
+for case in base L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150; do
     mkdir -p "$WORK/wannier_supercells/$case"
     cd "$WORK/wannier_supercells/$case"
     ln -s ../INCAR
@@ -288,7 +288,7 @@ ift=("$PY" "$REPO/inputIFT.py" --fermi-energy "$EF" --mu 0 --omega 1.0 --eta 0.1
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
 "${ift[@]}" --seeds "$WANNIER/wannier90.1" "$WANNIER/wannier90.2" --soi "$WANNIER/wannier90.soi" \
     --grid 78 78 78 --subdir "$IFT/primitive"
-for case in base L+0.0025 L+0.005 L+0.010; do
+for case in base L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150; do
     d="$WORK/wannier_supercells/$case"
     "${ift[@]}" --seeds "$d/wannier90.1" "$d/wannier90.2" --soi "$d/wannier90.soi" \
         --grid 39 78 78 --subdir "$IFT/supercell/$case"
@@ -299,17 +299,17 @@ This is a fixed-chemical-potential comparison at photon energy 1.0 eV and CRTA l
 
 ## 8. Fold the primitive torque model and compare the displacement response
 
-First fold the primitive Hamiltonian, SOC and position operator into the equilibrium two-Fe cell. Then add the section 5 spin-resolved Cartesian EPC at each of the same three displacements. Both steps use `setDisplacedSupercell`. For a displacement, the model updates the collinear hoppings, the exchange splitting derived from them, and the diagonal position elements that follow the host ions. The equilibrium SOC and the remaining position matrix elements are held fixed. The independent DFT route in section 9 recomputes these quantities for each geometry.
+First fold the primitive Hamiltonian, SOC and position operator into the equilibrium two-Fe cell. Then add the section 5 spin-resolved Cartesian EPC at each of the same five displacements. Both steps use `setDisplacedSupercell`. For a displacement, the model updates the collinear hoppings, the exchange splitting derived from them, and the diagonal position elements that follow the host ions. The equilibrium SOC and the remaining position matrix elements are held fixed. The independent DFT route in section 7 recomputes these quantities for each geometry.
 
 ```bash
 folded=("${ift[@]}" --seeds "$WANNIER/wannier90.1" "$WANNIER/wannier90.2" --soi "$WANNIER/wannier90.soi"
         --supercell 2 1 1 --grid 39 78 78 --fft-grid 13 13 13)
 "${folded[@]}" --subdir "$IFT/supercell/cart/base"
-for case in L+0.0025 L+0.005 L+0.010; do
+for case in L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150; do
     "${folded[@]}" --cartesian-epc "$WORK/epc/wannelph.h5" \
         --displacements "$WORK/u.supercell.$case" --subdir "$IFT/supercell/cart/$case"
 done
-"$PY" "$TUTORIAL/compare_ift.py" "$IFT" --natoms 2 --out supercell --cases base L+0.0025 L+0.005 L+0.010
+"$PY" "$TUTORIAL/compare_ift.py" "$IFT" --natoms 2 --out supercell --cases base L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150
 ```
 
 Open `ift_comparison.csv` for the real and imaginary parts of all 27 Cartesian components **per Fe**. The comparison divides each two-atom tensor by two. For each route the displacement shift is Δχ(u) = χ(u) − χ(base). The signed component error is Δχ(Cartesian) − Δχ(direct). In `ift_norms.csv`, the error is the Frobenius norm of the complex tensor difference, and the relative error divides it by the norm of the specified reference tensor. This weights all components together, including ones that change sign.

@@ -7,8 +7,8 @@ import numpy as np
 
 def scatter_plots(directory, values, mu, omega, diagonal, cases, heating=False):
     from matplotlib.figure import Figure
-    colors = ("#475569", "#0072B2", "#D55E00", "#009E73")
-    markers = ("o", "s", "^", "D")
+    colors = ("#475569", "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#8C564B")
+    markers = ("o", "s", "^", "D", "v", "P")
     for m, w in np.ndindex(len(mu), len(omega)):
         fig = Figure(figsize=(8, 4.4 if heating else 8), layout="constrained")
         rows = (("Heating shift from T0K", "T0K"),) if heating else (("Total torque", None), ("Displacement shift", "base"))
@@ -27,7 +27,7 @@ def scatter_plots(directory, values, mu, omega, diagonal, cases, heating=False):
                     x, y = getattr(x, part), getattr(y, part)
                     residuals.append(y - x)
                     ax.scatter(x, y, s=28, alpha=0.75,
-                               marker=markers[i], facecolors="none", edgecolors=colors[i], label=case)
+                               marker=markers[i % len(markers)], facecolors="none", edgecolors=colors[i % len(colors)], label=case)
                 low = min(ax.get_xlim()[0], ax.get_ylim()[0])
                 high = max(ax.get_xlim()[1], ax.get_ylim()[1])
                 ax.plot([low, high], [low, high], "--", color="0.55", lw=1, zorder=0)
@@ -115,7 +115,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path, help="The main directory that stores the data tree")
     parser.add_argument("--out", type=Path, help="The output subdirectory, can be relative to the data directory or absolute path")
-    parser.add_argument("--cases", nargs="+", default=["base", "L+0.0025", "L+0.005", "L+0.010"], help="The cases relevant to comparison")
+    parser.add_argument("--cases", nargs="+", default=["base", "L+0.0025", "L+0.005", "L+0.010", "L+0.100", "L+0.150"], help="The cases relevant to comparison")
     parser.add_argument("--natoms", type=int, default=1, help="The number of atoms that the IFTs will be averaged over")
     parser.add_argument("--zg", action="store_true", help="Compare the cubic 16-Fe thermal snapshots")
     args = parser.parse_args()
