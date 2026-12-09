@@ -42,12 +42,12 @@ def main():
                 dft_shift = 1000 * (dft - dft0)
                 model_shift = 1000 * (model - model0)
                 ik, spin, band = key
-                rows.append((case, route, ik, *point, spin, band, dft_shift,
+                rows.append((case, route, ik, *point, spin, band, dft0, dft_shift,
                              model_shift, model_shift - dft_shift))
     output = args.native / "band_shifts.csv"
     with output.open("w", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(("case", "route", "k_index", "kx", "ky", "kz", "spin", "band",
+        writer.writerow(("case", "route", "k_index", "kx", "ky", "kz", "spin", "band", "dft0_energy_eV",
                          "dft_shift_meV", "model_shift_meV", "shift_error_meV"))
         writer.writerows(rows)
     print(f"Wrote {len(rows)} rows to {output}")
