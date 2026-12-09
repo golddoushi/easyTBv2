@@ -253,8 +253,10 @@ Both routes fold the corrected hoppings into a standard supercell Hamiltonian. D
 ### Compare displacement-induced band shifts
 
 ```bash
-"$PY" "$TUTORIAL/band_shifts.py" "$P/native"
+"$PY" "$TUTORIAL/band_shifts.py" "$P/native" --case L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150 --routes cart ssh --energy-window 5.97 7.97
 ```
+
+`band_shifts.svg` plots direct DFT shifts against each EPC prediction, with a shared scale and a dashed equality line. To select states for the figure, append e.g. `--energy-window 5 8` (inclusive equilibrium `dft0_energy_eV`, on the energy scale of the input comparison). The default includes every available band. The CSV always includes all rows.
 
 Open `$P/native/band_shifts.csv` and filter by displacement case, route, spin and band. Plot `dft_shift_meV` and `model_shift_meV` against `k_index` to compare the shifts along the path. Each shift is the displaced energy minus the equilibrium energy for the same spin and sorted band rank. The script checks the fractional k coordinates at each path index, preserving repeated visits to the same momentum. At a crossing, the orbital character of a given rank can change. The signed `shift_error_meV` is the model shift minus the DFT shift.
 
@@ -373,7 +375,7 @@ for case in T0K T150K T300K; do
         --eigenval "$P/$case/EIGENVAL" --subdir "$P/native/$case/cart"
 done
 
-"$PY" "$TUTORIAL/band_shifts.py" "$P/native" --case T0K T150K T300K --routes cart
+"$PY" "$TUTORIAL/band_shifts.py" "$P/native" --case T0K T150K T300K --routes cart  --energy-window 5.97 7.97
 ```
 
 This benchmark compares identical frozen geometries. It samples the effect of harmonic motion on folded eigenvalues using one configuration per temperature. The native Hamiltonian contains the linear Cartesian displacement vertex. The self-consistent DFT spectrum also includes higher-order potential changes and the magnetic response to each geometry. A thermal average, convergence with cell size and tracking a primitive band through a crossing each require additional checks.
