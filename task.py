@@ -147,7 +147,7 @@ class BZGridTask:
         else:
             if FastGrid is not None: # set FastGrid by hand
                 FastGrid = np.asarray(FastGrid)
-                print(f"{FastGrid=} is set by hand, it is your responbility to ensure the compatibility to {BZGrid=}.")
+                print(f"{FastGrid=} is set by hand, you are responsible to ensure its compatibility to model and {BZGrid=}.")
             else: # automatically set minimal FastGrid which do not need aliased R blocks
                 FastGrid=np.zeros(3,dtype=int)
                 for icomp, comp in enumerate(model.mp_grid):
