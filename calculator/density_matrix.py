@@ -683,7 +683,8 @@ def _add_velocity_curvature(d2f, energies, velocity, df, fermi, kBT):
 class DividedDifferenceLGFermiState(_SecondOrderDMFermiState):
     """Full LG equilibrium derivatives without band-connection denominators."""
 
-    def __init__(self, kernel, fermi):
+    def __init__(self, kernel, fermi, *, total_only=False):
+        self.total_only = total_only
         inputs = kernel.inputs
         super().__init__(kernel, inputs.fdOccupation(fermi), fermi=fermi)
         energies = inputs.energies
@@ -706,6 +707,8 @@ class DividedDifferenceLGFermiState(_SecondOrderDMFermiState):
                     d2f = self.d2f[..., a, b, :, :]
                     self.d2f[..., a, b, :, :] = dp @ df @ p + p @ d2f @ p + p @ df @ dp
             self.df = p[..., None, :, :] @ self.df @ p[..., None, :, :]
+        if total_only:
+            return
         self.df_i = self.df * kernel.intra_mask[..., None, :, :]
         self.d2f_i = np.empty_like(self.d2f)
         # Derivative of a spectral-block projection. These inverse gaps affect
@@ -738,27 +741,30 @@ class DividedDifferenceLGFrequencyState(_SecondOrderDMFrequencyState):
                 rho = fermi_state.collision.solve(
                     -1j*fermi_state.df[..., a, :, :],self.kernel.deltaE_mn,sign*omega)
                 self.rho1[(a, sign)] = rho
-                self.rho1_i[(a, sign)] = rho * self.kernel.intra_mask
-                self.rho1_e[(a, sign)] = rho * self.kernel.inter_mask
+                if not fermi_state.total_only:
+                    self.rho1_i[(a, sign)] = rho * self.kernel.intra_mask
+                    self.rho1_e[(a, sign)] = rho * self.kernel.inter_mask
 
-    def block(self, a, b):
+    def _rectified_density(self, a, b, d2f, rho1):
         kernel, state = self.kernel, self.fermi_state
-        source = np.zeros_like(self.rho1[(a, -1)])
-        source_i = np.zeros_like(source)
+        source = np.zeros_like(rho1[(a, -1)])
         for drive, derivative, sign in ((a, b, -1), (b, a, 1)):
             v = self.inputs.velocity_K[..., derivative, :, :]
             source += state.collision.solve(
-                -state.d2f[..., drive, derivative, :, :] + 1j*commutator(v,self.rho1[(drive,sign)]),
-                kernel.deltaE_mn,sign*self.omega)
-            source_i += state.collision.solve(
-                -state.d2f_i[..., drive, derivative, :, :] + 1j*commutator(v,self.rho1_i[(drive,sign)]),
-                kernel.deltaE_mn,sign*self.omega)
+                -d2f[..., drive, derivative, :, :] + 1j*commutator(v, rho1[(drive, sign)]),
+                kernel.deltaE_mn, sign*self.omega)
         if kernel.drive_projector is not None:
             p = kernel.drive_projector
             source = p @ source @ p
-            source_i = p @ source_i @ p
-        total = state.collision.solve(source,kernel.deltaE_mn)
-        from_i = state.collision.solve(source_i,kernel.deltaE_mn)
+        return state.collision.solve(source, kernel.deltaE_mn)
+
+    def total_density(self, a, b):
+        return self._rectified_density(a, b, self.fermi_state.d2f, self.rho1)
+
+    def block(self, a, b):
+        kernel, state = self.kernel, self.fermi_state
+        total = self.total_density(a, b)
+        from_i = self._rectified_density(a, b, state.d2f_i, self.rho1_i)
         from_e = total - from_i
         return SecondOrderDensityMatrixBlock(
             rho0=state.rho0,
@@ -780,7 +786,11 @@ class LengthGaugeSecondOrderDMKernel(_SecondOrderDMKernel):
 
     state_class = LengthGaugeFermiState
 
-    def __init__(self, inputs, full_covariant_derivative=False, finite_temperature_occupations=False, *, collision, drive_projector=None):
+    def __init__(self, inputs, full_covariant_derivative=False, finite_temperature_occupations=False, *, collision, drive_projector=None, total_only=False):
+        self.total_only = total_only
+        if total_only and (not full_covariant_derivative or collision.specification.mode != "crta"
+                           or collision.specification.secondOrderLinewidthDerivative == "covariant"):
+            raise ValueError("Total-only LG requires the full covariant derivative and frozen CRTA linewidth")
         self.drive_projector = drive_projector
         if drive_projector is not None and (not full_covariant_derivative or collision.specification.mode != "crta"
                 or collision.specification.secondOrderLinewidthDerivative == "covariant"):
@@ -794,6 +804,8 @@ class LengthGaugeSecondOrderDMKernel(_SecondOrderDMKernel):
             }
             if inputs.ordered_velocity_derivative_K is None:
                 raise ValueError("Full LG requires ordered_velocity_derivative_K[a,b] = D_b velocity_K[a]")
+            if total_only:
+                return
             energies = inputs.energies
             scale = np.maximum(1.0, np.max(np.abs(energies), axis=-1, keepdims=True))
             tolerance = np.maximum(abs(getattr(inputs, "degen", 0.0)), 64 * np.finfo(float).eps * scale)
@@ -808,7 +820,7 @@ class LengthGaugeSecondOrderDMKernel(_SecondOrderDMKernel):
         if self.collision.mesh_coupled or self.covariant_linewidth:
             return _SecondOrderDMKernel.fermi_state(self,ifermi,fermi)
         if self.full_covariant_derivative:
-            return DividedDifferenceLGFermiState(self, fermi)
+            return DividedDifferenceLGFermiState(self, fermi, total_only=self.total_only)
         return super().fermi_state(ifermi, fermi)
 
 class VelocityGaugeFrequencyState(_SecondOrderDMFrequencyState):

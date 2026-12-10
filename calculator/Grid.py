@@ -2910,7 +2910,7 @@ class InverseFaradayTorque_TDSE(Dipole, SpinExchangeTorque, OrbitalTorque):
 class InverseFaradayTorque_LG_DM(DensityMatrixResponse):
     def __init__(self, ife_type="total", velocityProjectionList=[], torqueProjectionList=[],
                  responseOmegaIndexList=[], responseFermiIndexList=None,
-                 finiteTemperatureOccupations=False, fullCovariantDerivative=False, **kwarg) -> None:
+                 finiteTemperatureOccupations=False, fullCovariantDerivative=False, totalOnly=False, **kwarg) -> None:
         '''
         Compute light-induced d.c. torque in the length gauge with a frequency-domain density matrix.
         unit: \muB eV / (V/\angst.)^2; divide by \hbar in eV fs for \muB/fs / (V/\angst.)^2.
@@ -2933,11 +2933,13 @@ class InverseFaradayTorque_LG_DM(DensityMatrixResponse):
                          spinTorqueProjectionList=torqueProjectionList,
                          orbitalTorqueProjectionList=torqueProjectionList, **kwarg)
         self.fullCovariantDerivative = bool(fullCovariantDerivative)
-        if ife_type in ("total", "spin"):
+        if totalOnly and ife_type != "spin":
+            raise ValueError("Total-only IFT requires the spin exchange torque")
+        if ife_type in ("total", "spin") and not totalOnly:
             self.prepare_torque_vertices("spin", "dipole")
         if ife_type in ("total", "orbital"):
             self.prepare_torque_vertices("orbital", "dipole")
-        result = solve_torque_lg(self.inputs, collision=self.collision,
+        result = solve_torque_lg(self.inputs, collision=self.collision, total_only=totalOnly,
             responseOmegaIndexList=responseOmegaIndexList, responseFermiIndexList=responseFermiIndexList, fullCovariantDerivative=fullCovariantDerivative, finiteTemperatureOccupations=finiteTemperatureOccupations, ife_type=ife_type, torqueProjectionList=torqueProjectionList)
         publish_second_order(self, result, "chi_IFT")
 

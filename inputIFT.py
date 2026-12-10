@@ -15,6 +15,14 @@ def torque_tensor(params):
     return solveIFTorque_LG_DM(params)["sigma"]
 
 
+CHANNELS = ("II", "EI", "IE", "EE")
+
+
+def torque_channels(params):
+    result = solveIFTorque_LG_DM(params)
+    return np.stack([result["sigma"], *(result["sigma channels"][key] for key in CHANNELS)])
+
+
 def calculate(model, grid, args):
     mesh = np.asarray(model.mp_grid)
     minimum = np.where(mesh > 1, mesh + 1, 1)
@@ -25,7 +33,9 @@ def calculate(model, grid, args):
     params = {"fermi": model.fermi + np.asarray(args.mu), "omega": args.omega,
               "eta": args.eta, "mag type": "spin", "full covariant derivative": True,
               "collisionSpecification": CollisionSpecification("crta", constantLinewidth=args.eta)}
-    job = BZGridTask(model, torque_tensor, params, grid, FastGrid=args.fft_grid, ncores=args.workers, 
+    resolved = getattr(args, "channel_resolved", False)
+    params["total only"] = not resolved
+    job = BZGridTask(model, torque_channels if resolved else torque_tensor, params, grid, FastGrid=args.fft_grid, ncores=args.workers,
                      parallelBackend="thread" if sys.platform=="win32" else "process")
     return np.mean(job.results, axis=0)
 
@@ -49,6 +59,8 @@ def main():
     parser.add_argument("--eta", type=float, default=.06582, help="CRTA linewidth in eV")
     parser.add_argument("--grid", type=int, nargs=3, help="BZ sampling in the selected cell")
     parser.add_argument("--fft-grid", type=int, nargs=3, help="FFT points per offset task, each dividing --grid")
+    parser.add_argument("--channel-resolved", action="store_true",
+                        help="Also compute and save the II, EI, IE and EE density-matrix channels")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--subdir", type=Path, default=Path("IFT"))
     args = parser.parse_args()
@@ -78,7 +90,13 @@ def main():
         model, directory = setModel()
     grid = np.asarray(args.grid or ([128, 1, 1] if chain else
                                    np.maximum(1, 2*np.asarray(model.mp_grid))))
-    chi = calculate(model, grid, args)
+    response = calculate(model, grid, args)
+    channels = {}
+    if args.channel_resolved:
+        chi = response[0]
+        channels = dict(zip(CHANNELS, response[1:]))
+    else:
+        chi = response
     out = Path(directory) / args.subdir
     out.mkdir(exist_ok=True, parents=True)
     mu = model.fermi + np.asarray(args.mu)
@@ -92,15 +110,19 @@ def main():
                     cartesian_epc=str(args.cartesian_epc.resolve()) if args.cartesian_epc else "")
     if chain:
         data.update(g_scale=args.g, K_scale=args.K)
+    data.update({f"chi_IFT_{key}": tensor for key, tensor in channels.items()})
     np.savez_compressed(out/"ift.npz", **data)
     with (out/"ift.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["mu_eV", "omega_eV", "drive1", "drive2",
-                         "torque_axis", "chi_real", "chi_imag"])
+                         "torque_axis", "chi_real", "chi_imag",
+                         *(f"{key}_{part}" for key in channels for part in ("real", "imag"))])
         for m,w,a,b,c in np.ndindex(chi.shape):
             value = chi[m,w,a,b,c]
             writer.writerow([mu[m],args.omega[w],"xyz"[a],"xyz"[b],
-                             "xyz"[c],value.real,value.imag])
+                             "xyz"[c],value.real,value.imag,
+                             *(part for tensor in channels.values() for part in
+                               (tensor[m,w,a,b,c].real, tensor[m,w,a,b,c].imag))])
     print(out/"ift.csv")
 
 

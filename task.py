@@ -857,7 +857,7 @@ def solveIFTorque_VG_DM(param):
 def solveIFTorque_LG_DM(param):
     torqueProjectionList = param.get('projected shells for detecting torque',
                                      param.get('projected shells for detecting spin accumulation', []))
-    calc = InverseFaradayTorque_LG_DM(model=param['model'],kgrid=param['FFT grid'],kOffset=param['kOffset'],skip_low=False,
+    calc = InverseFaradayTorque_LG_DM(totalOnly=param.get("total only", False), model=param['model'],kgrid=param['FFT grid'],kOffset=param['kOffset'],skip_low=False,
                                      eta=param.get('eta', 0.06582),
                                      **{key: param[key] for key in ("collisionSpecification", "preparedCollision", "epcModel", "electronic", "states") if key in param},
                                      degen=param.get('degen', 1e-6),

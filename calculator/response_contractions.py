@@ -341,8 +341,57 @@ def solve_ife_vg(inputs: ResponseInputs, *, collision,
     result.omega_indices = tuple(responseOmegaIndexList)
     return result
 
+def _total_spin_exchange_lg(inputs, collision, full_derivative, thermal, omega_indices, fermi_indices):
+    """Rectified exchange torque for a real field, including complex polarization.
+
+    The two orderings in total_density use opposite optical frequencies. For
+    Hermitian drive and torque vertices their sum obeys chi_ba = conj(chi_ab)
+    at each k. The exchange torque has zero explicit electric-field contact.
+    """
+    kernel = LengthGaugeSecondOrderDMKernel(inputs, full_derivative, thermal,
+                                           collision=collision, total_only=True)
+    torques = (inputs.spinTorque_K, *inputs.projected_spinTorque_K_list)
+    nf, nw = len(inputs.fermiList), len(inputs.omegaList)
+    omega_indices = _normalize_response_index_list(omega_indices, nw)
+    if fermi_indices is None and omega_indices:
+        fermi_indices = range(nf)
+    fermi_indices = _normalize_response_index_list(fermi_indices, nf)
+    f_record = {v: i for i, v in enumerate(fermi_indices)}
+    w_record = {v: i for i, v in enumerate(omega_indices)}
+    shape = (1, 1, len(torques))
+    projected = np.empty(shape + (nf, nw, 3, 3, 3), complex)
+    integrands = np.zeros(shape + inputs.kgrid + (len(fermi_indices), len(omega_indices), 3, 3, 3), complex)
+    for m, mu in enumerate(inputs.fermiList):
+        state = kernel.fermi_state(m, mu)
+        for w, omega in enumerate(inputs.omegaList):
+            frequency = state.at_frequency(omega)
+            for a in range(3):
+                for b in range(a, 3):
+                    density = frequency.total_density(a, b)
+                    for i, torque in enumerate(torques):
+                        value = _contract_second_order_observable(density, torque)
+                        if a == b:
+                            value = value.real
+                        mean = value.mean(axis=(0, 1, 2))
+                        projected[0, 0, i, m, w, a, b] = mean
+                        projected[0, 0, i, m, w, b, a] = mean.conj()
+                        if m in f_record and w in w_record:
+                            record = integrands[0, 0, i, ..., f_record[m], w_record[w], :, :, :]
+                            record[..., a, b, :] = value
+                            record[..., b, a, :] = value.conj()
+    return SecondOrderResponseResult(value=projected[0, 0, 0], projected_value=projected,
+                                     integrands=integrands, kernel=kernel,
+                                     fermi_indices=tuple(fermi_indices), omega_indices=tuple(omega_indices))
+
+
 def solve_torque_lg(inputs: ResponseInputs, *, collision,
-    responseOmegaIndexList=(), responseFermiIndexList=None, fullCovariantDerivative=False, finiteTemperatureOccupations=False, ife_type="total", torqueProjectionList=()):
+    responseOmegaIndexList=(), responseFermiIndexList=None, fullCovariantDerivative=False, finiteTemperatureOccupations=False, 
+    ife_type="total", torqueProjectionList=(), total_only=False):
+    if total_only:
+        if ife_type != "spin":
+            raise ValueError("Total-only IFT requires the spin exchange torque")
+        return _total_spin_exchange_lg(inputs, collision, fullCovariantDerivative, finiteTemperatureOccupations,
+                                       responseOmegaIndexList, responseFermiIndexList)
     result = SecondOrderResponseResult()
     inputs.electronic.require('velocity_K', 'r_K')
     if ife_type in ("total", "spin"):
