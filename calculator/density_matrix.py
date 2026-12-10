@@ -624,6 +624,62 @@ class LengthGaugeFermiState(_SecondOrderDMFermiState):
     def at_frequency(self, omega): 
         return LengthGaugeFrequencyState(self, omega)
 
+def _add_velocity_curvature(d2f, energies, velocity, df, fermi, kBT):
+    """Add the symmetrized two-velocity term in D_b D_a f(H) in place.
+
+    For separated endpoints i,j, multiply the second divided difference by
+    E_i-E_j to get f[E_i,E_l]-f[E_l,E_j]. Summing over l then requires
+    only commutators of df_a and v_b. At close endpoints evaluate the
+    original divided difference directly to avoid subtractive cancellation.
+    The switch changes the evaluation formula only. All bands contribute.
+    """
+    n = energies.shape[-1]
+    e = energies.reshape(-1, n)
+    v = velocity.reshape(-1, 3, n, n)
+    d = df.reshape(-1, 3, n, n)
+    out = d2f.reshape(-1, 3, 3, n, n)
+    # Target 1 MiB per complex128 temporary, or one matrix if larger.
+    tile_elements = 65536
+    k_batch = max(1, tile_elements // (n*n))
+    pair_batch = max(1, tile_elements // n)
+    vt = v.swapaxes(-1, -2)
+    for start in range(0, len(e), k_batch):
+        batch = slice(start, start+k_batch)
+        gap = e[batch, :, None] - e[batch, None, :]
+        close = np.abs(gap) <= 0.05*kBT
+        inverse = np.zeros_like(gap, dtype=float)
+        np.divide(1., gap, out=inverse, where=~close)
+        for a in range(3):
+            for b in range(a, 3):
+                term = commutator(d[batch, a], v[batch, b])
+                if a == b:
+                    term *= 2
+                else:
+                    term += commutator(d[batch, b], v[batch, a])
+                term *= inverse
+                out[batch, a, b] += term
+                if a != b:
+                    out[batch, b, a] += term
+
+        k, left, right = np.nonzero(close)
+        k += start
+        for first in range(0, len(k), pair_batch):
+            pairs = slice(first, first+pair_batch)
+            p, i, j = k[pairs], left[pairs], right[pairs]
+            weights = fermi_second_divided_difference(e[p, i, None], e[p], e[p, j, None], fermi, kBT)
+            for a in range(3):
+                for b in range(a, 3):
+                    products = v[p, a, i] * vt[p, b, j]
+                    if a == b:
+                        products *= 2
+                    else:
+                        products += v[p, b, i] * vt[p, a, j]
+                    term = np.einsum('pl,pl->p', weights, products)
+                    out[p, a, b, i, j] += term
+                    if a != b:
+                        out[p, b, a, i, j] += term
+
+
 class DividedDifferenceLGFermiState(_SecondOrderDMFermiState):
     """Full LG equilibrium derivatives without band-connection denominators."""
 
@@ -636,18 +692,8 @@ class DividedDifferenceLGFermiState(_SecondOrderDMFermiState):
         self.df = self.f_div1[..., None, :, :] * v
         # DO NOT use symmerized w_K_{ab} = (D_a D_b H + D_b D_a H)/2 here.
         # Rather, use the ordered velocity derivative D_a D_b H
-        self.d2f = self.f_div1[..., None, None, :, :] * inputs.ordered_velocity_derivative_K
-        for l in range(kernel.nbands):
-            div2 = fermi_second_divided_difference(
-                energies[..., :, None], energies[..., l, None, None], energies[..., None, :], fermi, inputs.kBT
-            )
-            for a in range(3):
-                for b in range(a, 3):
-                    term = div2 * (v[..., b, :, l, None] * v[..., a, l, None, :]
-                                   + v[..., a, :, l, None] * v[..., b, l, None, :])
-                    self.d2f[..., a, b, :, :] += term
-                    if a != b:
-                        self.d2f[..., b, a, :, :] += term
+        self.d2f = np.multiply(self.f_div1[..., None, None, :, :], inputs.ordered_velocity_derivative_K, order='C')
+        _add_velocity_curvature(self.d2f, energies, v, self.df, fermi, inputs.kBT)
 
         p = kernel.drive_projector
         if p is not None:
