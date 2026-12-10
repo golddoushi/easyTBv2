@@ -1467,26 +1467,43 @@ class W90MMN:
         '''
         Calculate the weights for each b-vector, using Eq.B1 [PRB 56, 12847 (1997)]
         '''
-        ik1, ik2, g1, g2, g3= np.loadtxt(b_series,dtype=int).T
+        ik1, ik2, g1, g2, g3= np.loadtxt(b_series,dtype=int,ndmin=2).T
         bList=(kpt_list[ik2-1]+np.array([g1,g2,g3]).T-kpt_list[ik1-1])@reci_lat
         wbList=np.zeros(self.nntot,dtype=float)
         bLenList=np.sum(bList*bList,axis=1)
 
-        # classify the b-vec via length
-        bLen0=bLenList[0]
-        seperators=[0] # the index for b-sector which involves b-vecs of the same length
-        for ibLen in range(1,self.nntot):
-            bLen1=bLenList[ibLen]
-            if (bLen1-bLen0)/bLen0>0.1:
-                seperators.append(ibLen)
-                bLen0=bLen1
-        seperators.append(self.nntot)
+        # Group b-vectors into equal-length shells without assuming sorted order.
+        order=np.argsort(bLenList)
+        shells=[]
+        shell_ref=None
+        for ib in order:
+            bLen=bLenList[ib]
+            if shell_ref is None or abs(bLen-shell_ref)>1e-4*max(shell_ref,1e-12):
+                shells.append([ib])
+                shell_ref=bLen
+            else:
+                shells[-1].append(ib)
 
-        # work out the wb using eq. B1 [PRB 56, 12847 (1997)]
-        factor=np.array([sum(bList[seperators[igap-1]:seperators[igap]]**2) for igap in range(1,len(seperators))]).T
-        wb_kind=np.linalg.pinv(factor)@np.ones(3)
-        for igap in range(1,len(seperators)):
-            wbList[seperators[igap-1]:seperators[igap]]=wb_kind[igap-1]
+        # Solve the full 6-component symmetric completeness relation (Eq. B1,
+        # PRB 56, 12847): sum_b w_b b_alpha b_beta = delta_{alpha,beta}.
+        pairs=((0,0),(1,1),(2,2),(0,1),(0,2),(1,2))
+        factor=np.zeros((6,len(shells)),dtype=float)
+        for ishell,indices in enumerate(shells):
+            shell_b=bList[indices]
+            for ipair,(a,b) in enumerate(pairs):
+                factor[ipair,ishell]=np.sum(shell_b[:,a]*shell_b[:,b])
+        rhs=np.array([1.0,1.0,1.0,0.0,0.0,0.0],dtype=float)
+        wb_kind,_,_,_=np.linalg.lstsq(factor,rhs,rcond=None)
+        for ishell,indices in enumerate(shells):
+            wbList[indices]=wb_kind[ishell]
+
+        completeness=np.einsum('i,ia,ib->ab',wbList,bList,bList)
+        residual=float(np.max(np.abs(completeness-np.eye(3))))
+        if residual>1e-4:
+            raise ValueError(
+                f"Wannier90 b-vector shells do not satisfy completeness relation "
+                f"(max error {residual:.3e})"
+            )
         return wbList
     
 class W90CHK:
