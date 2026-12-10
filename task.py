@@ -2,6 +2,8 @@
 # 
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed, wait, FIRST_COMPLETED
 from contextlib import contextmanager
+from itertools import product
+from math import prod
 import multiprocessing as mp
 import os
 import sys
@@ -90,7 +92,7 @@ class BZGridTask:
                  parallelBackend="process",
                  workerThreads:int=1,
                  processStartMethod=None,
-                 requirements=ComputationRequirements()) -> None:
+                 requirements=ComputationRequirements(), maxBatchKpoints=None) -> None:
         '''
         Conduct tasks that calculate quantity on the regular grids of Brillouin zone, using mixed FFT algorithm
         
@@ -116,6 +118,11 @@ class BZGridTask:
             smaller than the hopping range require a solver that sums aliased R blocks.
         - mode : "run" | "show"
             "run" to run the tasks directly, ortherwise, only show the grid info.
+        - maxBatchKpoints : optional positive integer
+            Select the largest tile dividing BZGrid under this point limit, ignoring FastGrid.
+            Prefer the shorter longest axis for ties. Use with solvers that
+            accumulate aliased real-space blocks. The integration mesh stays
+            fixed; the offset grid grows when the FFT tile shrinks.
         - ncores : int
             maximum number of FFT-submesh workers (capped by the number of tasks)
             Mesh-coupled EPC uses one complete BZGrid task instead of independent
@@ -140,7 +147,17 @@ class BZGridTask:
         if 'collisionSpecification' in args or 'preparedCollision' in args:
             self.requirements = requirements.combined(collision_requirements(
                 args.get('collisionSpecification'), args.get('preparedCollision')))
-        if self.requirements.requires_full_mesh:
+        if maxBatchKpoints is not None:
+            if not isinstance(maxBatchKpoints, (int, np.integer)) or maxBatchKpoints < 1:
+                raise ValueError("maxBatchKpoints must be a positive integer")
+            if self.requirements.requires_full_mesh and prod(BZGrid) > maxBatchKpoints:
+                raise ValueError("The k-point batch limit is smaller than the required full mesh")
+            divisors = [[i for i in range(1, min(size, maxBatchKpoints) + 1) if size % i == 0]
+                        for size in BZGrid]
+            tiles = (tile for tile in product(*divisors) if prod(tile) <= maxBatchKpoints)
+            FastGrid = np.asarray(max(tiles, key=lambda tile: (prod(tile), -max(tile))))
+            print(f"K points per worker batch: {prod(FastGrid)} (limit {maxBatchKpoints})")
+        elif self.requirements.requires_full_mesh:
             FastGrid = BZGrid.copy()
             if ncores > 1:
                 print("Calculation requires one complete BZ mesh; independent offset workers are disabled")

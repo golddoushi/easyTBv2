@@ -26,7 +26,7 @@ def torque_channels(params):
 def calculate(model, grid, args):
     mesh = np.asarray(model.mp_grid)
     minimum = np.where(mesh > 1, mesh + 1, 1)
-    if args.fft_grid and model.overlap:
+    if getattr(args, "k_batch_size", None) is None and args.fft_grid and model.overlap:
         raise ValueError("--fft-grid requires an orthonormal model")
     if np.any(grid < minimum):
         raise ValueError(f"Use a grid at least {minimum.tolist()} for this model")
@@ -36,7 +36,8 @@ def calculate(model, grid, args):
     resolved = getattr(args, "channel_resolved", False)
     params["total only"] = not resolved
     job = BZGridTask(model, torque_channels if resolved else torque_tensor, params, grid, FastGrid=args.fft_grid, ncores=args.workers,
-                     parallelBackend="thread" if sys.platform=="win32" else "process")
+                     parallelBackend="thread" if sys.platform=="win32" else "process",
+                     maxBatchKpoints=getattr(args, "k_batch_size", None))
     return np.mean(job.results, axis=0)
 
 
@@ -59,6 +60,8 @@ def main():
     parser.add_argument("--eta", type=float, default=.06582, help="CRTA linewidth in eV")
     parser.add_argument("--grid", type=int, nargs=3, help="BZ sampling in the selected cell")
     parser.add_argument("--fft-grid", type=int, nargs=3, help="FFT points per offset task, each dividing --grid")
+    parser.add_argument("--k-batch-size", type=int, metavar="N",
+                        help="Process at most N k-points at once per worker, overriding --fft-grid")
     parser.add_argument("--channel-resolved", action="store_true",
                         help="Also compute and save the II, EI, IE and EE density-matrix channels")
     parser.add_argument("--workers", type=int, default=8)

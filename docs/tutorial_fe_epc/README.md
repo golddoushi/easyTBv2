@@ -320,7 +320,7 @@ done
 
 Open `ift_comparison.csv` for the real and imaginary parts of all 27 Cartesian components **per Fe**. The comparison divides each two-atom tensor by two. For each route the displacement shift is Δχ(u) = χ(u) − χ(base). The signed component error is Δχ(Cartesian) − Δχ(direct). In `ift_norms.csv`, the error is the Frobenius norm of the complex tensor difference, and the relative error divides it by the norm of the specified reference tensor. This weights all components together, including ones that change sign.
 
-The `--fft-grid` option can set the FastGrid, which is the grid for FFT. Small FasterGrid can significantly boost the computation efficiency. Usually the determined automatically FastGrid is good. However, when the model is constructed via the EPC, the RealGrid might be too large to make the automatically determined FasterGrid unnecessarily large. Then we can enforce the FastGrid here.
+Without a batch cap, `--fft-grid` sets the FFT tile explicitly and omitting it selects the tile automatically. Supplying `--k-batch-size` takes precedence over both choices.
 
 ## 9. Compare thermal special displacements in a 16-atom cubic Fe supercell
 
@@ -409,13 +409,15 @@ These run fixed-density VASP with `LWRITE_SOI=T` on a complete Γ-centered cubic
 
 ### Integrate and compare both torque tensors
 
-Use the primitive SOC-enabled seeds selected as section 9 and the same Cartesian displacements and supercell matrix as in section 8. The example uses a cubic 21³ response mesh for both routes. A denser response mesh can be tested by increasing `--grid` for both routes. Set `--fft-grid` in the EPC route to boost computation efficiency.
+Use the primitive SOC-enabled seeds selected as section 9 and the same Cartesian displacements and supercell matrix as in section 8. The example uses a cubic 21³ response mesh for both routes. A denser response mesh can be tested by increasing `--grid` for both routes.
+
+The example uses `--grid 21 21 21 --k-batch-size 27` for both routes. The solver chooses a 3×3×3 FFT tile from the integration grid and the cap alone, covering all 9,261 momenta in 343 equal batches. Each worker prepares the Fourier matrices, diagonalizes and evaluates the IFT for one batch at a time. The cap also applies with `--channel-resolved`. The log reports the actual batch size, which can be smaller than the cap to divide the integration grid exactly. Smaller batches repeat the real-space Fourier sums for more offsets. Tune `--workers` separately for the available memory and CPU cores.
 
 ```bash
 cell=(0 2 2  2 0 2  2 2 0)
 EF=$(awk '/E-fermi/ {ef=$3} END {if (ef=="") exit 1; print ef}' "$WORK/scf/OUTCAR")
 run16=("$PY" "$REPO/inputIFT.py" --fermi-energy "$EF" --omega 1 --eta .1
-       --grid 21 21 21 --workers 9)
+       --grid 21 21 21 --k-batch-size 27 --workers 9)
 for case in base T0K T150K T300K; do
     # Direct route
     d="$WORK/wannier_ZG/$case"
@@ -428,7 +430,7 @@ for case in base T0K T150K T300K; do
         coupling=(--cartesian-epc "$WORK/epc/wannelph.h5" --displacements "$WORK/scf_ZG/$case/u.dat")
     fi
     "${run16[@]}" --seeds "$WANNIER/wannier90.1" "$WANNIER/wannier90.2" --soi "$WANNIER/wannier90.soi" \
-        --supercell "${cell[@]}" "${coupling[@]}" --fft-grid 7 7 7 --subdir "$IFT/ZG/cart/$case"
+        --supercell "${cell[@]}" "${coupling[@]}" --subdir "$IFT/ZG/cart/$case"
 done
 "$PY" "$TUTORIAL/compare_ift.py" "$IFT" --natoms 16 --out ZG --zg --cases base T0K T150K T300K
 ```

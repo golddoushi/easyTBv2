@@ -140,15 +140,12 @@ class Energy(Calculator, ElectronicAlgebra):
                 print(f"Only support ispin=1|2 {self.model.ispin=}")
                 raise ValueError()
 
-        E_R_AO=self.model.energy_R*self.phaseFactorR[:,None,None]
-        O_R_AO=self.model.overlap_R*self.phaseFactorR[:,None,None]
-        
         self.E_R_intepolated=np.zeros(self.kgrid+(self.model.norbs,self.model.norbs),dtype=complex)
         self.O_R_intepolated=np.zeros(self.kgrid+(self.model.norbs,self.model.norbs),dtype=complex)
         for iR, Rvec in enumerate(self.model.iRvec):
             index = tuple(np.asarray(Rvec) % self.kgrid)
-            self.E_R_intepolated[index] += E_R_AO[iR]
-            self.O_R_intepolated[index] += O_R_AO[iR]
+            self.E_R_intepolated[index] += self.phaseFactorR[iR] * self.model.energy_R[iR]
+            self.O_R_intepolated[index] += self.phaseFactorR[iR] * self.model.overlap_R[iR]
         self.E_K_AO=np.fft.ifftn(self.E_R_intepolated,axes=(0,1,2,))*np.prod(self.kgrid)
         self.O_K_AO=np.fft.ifftn(self.O_R_intepolated,axes=(0,1,2,))*np.prod(self.kgrid)
         if self.verbose==2: showElapsedTime(extraInfo=f"FFT energy_R to energy_K and O_R to O_K on {self.kgrid=} finished")
@@ -178,12 +175,11 @@ class Energy(Calculator, ElectronicAlgebra):
         H(k)=sum_R ham_R(R)*exp(+2*pi*i*k.R); no extra hopping minus sign is applied. 
         A model writing H_ij=-t_ij must store -t_ij in the hamR file.
         '''
-        HH_R_W=self.model.ham_R*self.phaseFactorR[:,None,None]
         self.ham_R_intepolated=np.zeros(self.kgrid+(self.model.norbs,self.model.norbs),dtype=complex)
         for iR, Rvec in enumerate(self.model.iRvec):
             # Distinct R blocks can alias on a small/shifted mesh. Their
             # (already phase-shifted) contributions must all enter the sum.
-            self.ham_R_intepolated[tuple(np.asarray(Rvec) % self.kgrid)] += HH_R_W[iR]
+            self.ham_R_intepolated[tuple(np.asarray(Rvec) % self.kgrid)] += self.phaseFactorR[iR] * self.model.ham_R[iR]
         self.ham_K=np.fft.ifftn(self.ham_R_intepolated,axes=(0,1,2,))*np.prod(self.kgrid)
         if self.verbose==2: showElapsedTime(extraInfo=f"FFT ham_R to ham_K on {self.kgrid=} finished")
         self.energies, self.vectors = np.linalg.eigh(self.ham_K)
@@ -247,14 +243,12 @@ class Velocity(Energy):
             restore_vertices(self, electronic)
             return
 
-        RH_R_W=self.model.RHam_R*self.phaseFactorR[:,None,None,None]
         self.RHam_R_intepolated=np.zeros(self.kgrid+(3,self.model.norbs,self.model.norbs),dtype=complex)
-        AA_R_W=self.model.AA_R_W*self.phaseFactorR[:,None,None,None] # Berry connection in local gauge
         AA_R_W_intepolated=np.zeros(self.kgrid+(3,self.model.norbs,self.model.norbs),dtype=complex)
         for iR, Rvec in enumerate(self.model.iRvec):
             index = tuple(np.asarray(Rvec) % self.kgrid)
-            self.RHam_R_intepolated[index]+=RH_R_W[iR]
-            AA_R_W_intepolated[index]+=AA_R_W[iR]
+            self.RHam_R_intepolated[index]+= self.phaseFactorR[iR] * self.model.RHam_R[iR]
+            AA_R_W_intepolated[index]+= self.phaseFactorR[iR] * self.model.AA_R_W[iR]
         self.RHam_K= 1j*np.fft.ifftn(self.RHam_R_intepolated,axes=(0,1,2,))*np.prod(self.kgrid)
         if self.verbose==2: showElapsedTime(extraInfo=f"FFT RHam_R to RHam_K to calc. velocity in ao-basis finished")
         vectors=self.vectors[:,:,:,None,:,:]
@@ -349,15 +343,11 @@ class Velocity(Energy):
             if highOrderVelocity:
                 RRRH_R_intepolated = np.zeros(self.kgrid + (3, 3, 3, self.model.norbs, self.model.norbs), dtype=complex)
 
-            RRH_R_W  = RRH_R_W  * self.phaseFactorR[:, None, None, None, None]
-            if highOrderVelocity:
-                RRRH_R_W = RRRH_R_W * self.phaseFactorR[:, None, None, None, None, None]
-
             for iR, Rvec in enumerate(self.model.iRvec):
                 index = tuple(np.asarray(Rvec) % self.kgrid)
-                RRH_R_intepolated[index] += RRH_R_W[iR]
+                RRH_R_intepolated[index] += self.phaseFactorR[iR] * RRH_R_W[iR]
                 if highOrderVelocity:
-                    RRRH_R_intepolated[index] += RRRH_R_W[iR]
+                    RRRH_R_intepolated[index] += self.phaseFactorR[iR] * RRRH_R_W[iR]
 
             # w_K = d^2H/dk^2
             RRHam_K  = -1 * np.fft.ifftn(RRH_R_intepolated, axes=(0,1,2,)) * np.prod(self.kgrid)
@@ -383,7 +373,7 @@ class Velocity(Energy):
             r1_R_intepolated = np.zeros(self.kgrid + (3, 3, self.model.norbs, self.model.norbs), dtype=complex)
             for iR, Rvec in enumerate(self.model.iRvec):
                 R_cart = Rvec @ self.model.lattice
-                r1_R_intepolated[tuple(np.asarray(Rvec) % self.kgrid)] += 1j * R_cart[:, None, None, None] * AA_R_W[iR][None, :, :, :]
+                r1_R_intepolated[tuple(np.asarray(Rvec) % self.kgrid)] += (1j * self.phaseFactorR[iR] * R_cart)[:, None, None, None] * self.model.AA_R_W[iR]
 
             r1_K_AO = np.fft.ifftn(r1_R_intepolated, axes=(0, 1, 2)) * np.prod(self.kgrid)
             vectors1 = self.vectors[..., None, None, :, :]
@@ -400,7 +390,8 @@ class Velocity(Energy):
                 for iR, Rvec in enumerate(self.model.iRvec):
                     R_cart = Rvec @ self.model.lattice
                     r2_R_intepolated[tuple(np.asarray(Rvec) % self.kgrid)] += (
-                        -R_cart[:, None, None, None, None] * R_cart[None, :, None, None, None] * AA_R_W[iR][None, None, :, :, :]
+                        (-self.phaseFactorR[iR] * R_cart)[:, None, None, None, None]
+                        * R_cart[None, :, None, None, None] * self.model.AA_R_W[iR]
                     )
                 r2_K_AO = np.fft.ifftn(r2_R_intepolated, axes=(0, 1, 2)) * np.prod(self.kgrid)
                 vectors2 = self.vectors[..., None, None, None, :, :]
@@ -1082,11 +1073,10 @@ class SpinExchangeTorque(Spin):
         assert self.model.exchange_R is not None, "SpinExchangeTorque requires model.exchange_R; call model.getExchangeR first"
         assert self.model.exchange_R.shape==self.model.ham_R.shape, f"exchange_R shape {self.model.exchange_R.shape} differs from ham_R shape {self.model.ham_R.shape}"
 
-        exchange_R=self.model.exchange_R*self.phaseFactorR[:,None,None]
         exchange_R_intepolated=np.zeros(self.kgrid+(self.model.norbs,self.model.norbs),dtype=complex)
         for iR,Rvec in enumerate(self.model.iRvec):
             index = tuple(np.asarray(Rvec) % self.kgrid)
-            exchange_R_intepolated[index] += exchange_R[iR]
+            exchange_R_intepolated[index] += self.phaseFactorR[iR] * self.model.exchange_R[iR]
         self.exchange_K_AO=np.fft.ifftn(exchange_R_intepolated,axes=(0,1,2))*np.prod(self.kgrid)
         self.exchange_K=self.vectors.conj().swapaxes(-2,-1) @ self.exchange_K_AO @ self.vectors
 
@@ -1094,7 +1084,7 @@ class SpinExchangeTorque(Spin):
         if spinExchangeContact:
             mesh = np.zeros(self.kgrid+(3, self.model.norbs, self.model.norbs), complex)
             for i, r in enumerate(self.model.iRvec):
-                mesh[tuple(np.asarray(r) % self.kgrid)] += 1j*(r @ self.model.lattice)[:, None, None]*exchange_R[i]
+                mesh[tuple(np.asarray(r) % self.kgrid)] += (1j*self.phaseFactorR[i]*(r @ self.model.lattice))[:, None, None]*self.model.exchange_R[i]
             u = self.vectors[..., None, :, :]
             derivative = u.conj().swapaxes(-1, -2) @ (
                 np.fft.ifftn(mesh, axes=(0, 1, 2))*np.prod(self.kgrid)) @ u
