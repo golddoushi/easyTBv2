@@ -1404,7 +1404,7 @@ class System:
             
         # 2. Update structural information and orbital projections
         new_posinfo = {
-            'lattice': T @ self.posinfo['lattice'],
+            'lattice': T @ self.lattice,
             'pos ions (frac.)': [],
             'pos ions (cart.)': [],
             'nions': [],
