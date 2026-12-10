@@ -265,6 +265,11 @@ class System_w90(System):
         self.ispin=ispin
         
         self.posinfo=readPOSCAR(self.poscar_path)
+        assert np.allclose(self.posinfo['lattice'], self.lattice, atol=1e-4, rtol=0), (
+            f"POSCAR lattice differs from Wannier checkpoint lattice: "
+            f"max diff {np.max(np.abs(self.posinfo['lattice'] - self.lattice)):.3e} Angstrom"
+        )
+        self.posinfo['lattice']=self.lattice.copy()
         orb_list=obtainProjectionsPlain(self.poscar_path,projections,ispin=ispin)
         assert self.norbs == sum([len(atom) for atom in orb_list]), f"{self.norbs=} {sum([len(atom) for atom in orb_list])=}"
         print("pls. check the wcc and atom coors.")
@@ -357,6 +362,8 @@ class System_w90(System):
         system.ham_R = np.array([hamiltonian.get(r, np.zeros((system.norbs, system.norbs), complex)) for r in vectors])
         system.AA_R_W = np.array([positions.get(r, np.zeros((3, system.norbs, system.norbs), complex)) for r in vectors])
         system.rList = source.reference.centres_ang.T.copy()
+        system.lattice = source.lattice_ang.copy()
+        system.reciLattice = np.linalg.inv(system.lattice)*np.pi*2
         system.posinfo['lattice'] = source.lattice_ang.copy()
         system.posinfo['pos ions (frac.)'] = source.positions_frac.copy()
         system.posinfo['pos ions (cart.)'] = source.positions_frac@source.lattice_ang
