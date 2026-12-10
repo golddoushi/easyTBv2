@@ -287,9 +287,10 @@ class Velocity(Energy):
             RExchange_R_interpolated=np.zeros(self.kgrid+(3,self.model.norbs,self.model.norbs),dtype=complex)
             RRExchange_R_interpolated=np.zeros(self.kgrid+(3,3,self.model.norbs,self.model.norbs),dtype=complex)
             for iR,Rvec in enumerate(self.model.iRvec):
-                exchange_R_interpolated[tuple(Rvec)]=exchange_R_W[iR]
-                RExchange_R_interpolated[tuple(Rvec)]=RExchange_R_W[iR]
-                RRExchange_R_interpolated[tuple(Rvec)]=RRExchange_R_W[iR]
+                index = tuple(np.asarray(Rvec) % self.kgrid)
+                exchange_R_interpolated[index]+=exchange_R_W[iR]
+                RExchange_R_interpolated[index]+=RExchange_R_W[iR]
+                RRExchange_R_interpolated[index]+=RRExchange_R_W[iR]
 
             fft_scale=np.prod(self.kgrid)
             self.exchange_K_AO=np.fft.ifftn(exchange_R_interpolated,axes=(0,1,2))*fft_scale
