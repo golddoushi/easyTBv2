@@ -430,10 +430,10 @@ def polarization_contracted_diagnostics(reference, reconstructed, polarization_v
     polarization_vectors = np.asarray(polarization_vectors, dtype=complex)
     contracted_reference = np.einsum(
         "pa,pb,n...abc->np...c",
-        polarization_vectors, polarization_vectors.conj(), reference)
+        polarization_vectors.conj(), polarization_vectors, reference)
     contracted_reconstructed = np.einsum(
         "pa,pb,n...abc->np...c",
-        polarization_vectors, polarization_vectors.conj(), reconstructed)
+        polarization_vectors.conj(), polarization_vectors, reconstructed)
     error = contracted_reconstructed - contracted_reference
 
     reference_rms = np.sqrt(np.mean(np.abs(contracted_reference) ** 2, axis=(0, -1)))

@@ -587,4 +587,4 @@ if __name__ == "__main__":
         main()
     else:
         #run_sot_example()
-        run_ift_example(mainDir="mcalc/MnBi2Te4/",omega0=2.65,polarization="xy-",show_torque_map=True)
+        run_ift_example(mainDir="mcalc/MnBi2Te4/",omega0=0.75,polarization="xy+",show_torque_map=True)

@@ -290,7 +290,7 @@ def sample_raw_tangent_torque_map(device, drive_amplitude: float = 1.0) -> Tange
     else:
         selected = (1.0-weight)*selected[:, lower] + weight*selected[:, upper]
 
-    polarization_weight = device.polarization[:, None] * device.polarization.conj()[None, :]
+    polarization_weight = device.polarization.conj()[:, None] * device.polarization[None, :]
     contracted = np.einsum("ab,nabc->nc", polarization_weight, selected)
     cartesian = -np.real(contracted)*abs(complex(drive_amplitude))**2 / (HBAR_EV_FS*device.moment_magnitude_muB)
     direction_norm = np.linalg.norm(direction, axis=1)
