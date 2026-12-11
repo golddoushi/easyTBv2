@@ -332,33 +332,9 @@ class Velocity(Energy):
             self.projected_velocity_K_list.append((proj1_K@self.velocity_K@proj2_K + proj2_K@self.velocity_K@proj1_K)/2)
 
         if orderedVelocityDerivative:
-            RRH_R_W  = getattr(self.model, "RRHam_R", None)
+            self.w_K = self._fold_spatial_moment(2, vars(self.model).get("RRHam_R"))
             if highOrderVelocity:
-                RRRH_R_W = getattr(self.model, "RRRHam_R", None)
-            assert RRH_R_W is not None,  "RRHam_R is required for high order velocity,  execute getRRHam_R first"
-            if highOrderVelocity:
-                assert RRRH_R_W is not None, "RRRHam_R is required for high order velocity, execute getRRRHam_R first"
-
-            RRH_R_intepolated  = np.zeros(self.kgrid + (3, 3, self.model.norbs, self.model.norbs), dtype=complex)
-            if highOrderVelocity:
-                RRRH_R_intepolated = np.zeros(self.kgrid + (3, 3, 3, self.model.norbs, self.model.norbs), dtype=complex)
-
-            for iR, Rvec in enumerate(self.model.iRvec):
-                index = tuple(np.asarray(Rvec) % self.kgrid)
-                RRH_R_intepolated[index] += self.phaseFactorR[iR] * RRH_R_W[iR]
-                if highOrderVelocity:
-                    RRRH_R_intepolated[index] += self.phaseFactorR[iR] * RRRH_R_W[iR]
-
-            # w_K = d^2H/dk^2
-            RRHam_K  = -1 * np.fft.ifftn(RRH_R_intepolated, axes=(0,1,2,)) * np.prod(self.kgrid)
-            vectors=self.vectors[:,:,:,None,None,:,:]
-            self.w_K = vectors.conj().swapaxes(-2,-1) @ RRHam_K @ vectors
-
-            if highOrderVelocity:
-                # u_K = d^3H/dk^3
-                RRRHam_K = -1j * np.fft.ifftn(RRRH_R_intepolated, axes=(0,1,2,)) * np.prod(self.kgrid)
-                vectors=self.vectors[:,:,:,None,None,None,:,:]
-                self.u_K = vectors.conj().swapaxes(-2,-1) @ RRRHam_K @ vectors
+                self.u_K = self._fold_spatial_moment(3, vars(self.model).get("RRRHam_R"))
 
             # ==============================================================
             # Gauge-Covariant Geometric Corrections for high order velocity
@@ -402,30 +378,38 @@ class Velocity(Energy):
                 del r2_R_intepolated, r2_K_AO, vectors2
 
             # Store the bare spatial moments and H in the eigenbasis.
-            H0 = self.energies[..., :, None] * np.eye(self.energies.shape[-1], dtype=complex)
+            energy_difference = self.energies[..., None, :] - self.energies[..., :, None]
             H1 = velocity_bare_K
-            H2 = self.w_K.copy()
+            H2 = self.w_K
+            ordered = np.empty_like(H2)
+            if highOrderVelocity:
+                # The third derivative also uses the unsymmetrized partials.
+                partialV = np.empty_like(H2)
+            else:
+                # Hermitian projection of -i[A,B] only depends on Herm(B)
+                # when A is Hermitian. This also handles interpolation noise.
+                h1_herm = (H1 + H1.conj().swapaxes(-2, -1)) / 2
+                v_herm = (self.velocity_K + self.velocity_K.conj().swapaxes(-2, -1)) / 2
 
-            # partialV_ab = partial_b v_a
-            partialV = np.zeros_like(self.w_K)
             for a in range(3):
                 for b in range(3):
-                    partialV[..., a, b, :, :] = (
-                        H2[..., a, b, :, :]
-                        - 1j * comm(connectionDerivative1[..., b, a, :, :], H0)
-                        - 1j * comm(AA_K_H[..., a, :, :], H1[..., b, :, :])
-                    )
-                    # w_ab = D_b v_a
-                    self.w_K[..., a, b, :, :] = (partialV[..., a, b, :, :]
-                        - 1j * comm(AA_K_H[..., b, :, :], self.velocity_K[..., a, :, :])
-                    )
+                    aa = AA_K_H[..., a, :, :]
+                    ab = AA_K_H[..., b, :, :]
+                    bare = H2[..., a, b, :, :] - 1j * connectionDerivative1[..., b, a, :, :] * energy_difference
+                    if highOrderVelocity:
+                        partial = bare - 1j * comm(aa, H1[..., b, :, :])
+                        partialV[..., a, b, :, :] = partial
+                        value = partial - 1j * comm(ab, self.velocity_K[..., a, :, :])
+                    else:
+                        product = aa @ h1_herm[..., b, :, :] + ab @ v_herm[..., a, :, :]
+                        value = bare - 1j * (product - product.conj().swapaxes(-2, -1))
+                    ordered[..., a, b, :, :] = (value + value.conj().swapaxes(-2, -1)) / 2
 
             # Preserve ordered D_b V_a for differentiating observables.
             # Only the contact-current vertex w_ab is Cartesian symmetrized,
             # since it multiplies the commuting product A_a A_b.
-            self.w_K = (self.w_K + self.w_K.conj().swapaxes(-2,-1)) / 2
-            self.ordered_velocity_derivative_K = self.w_K.copy()
-            self.w_K = (self.w_K + self.w_K.swapaxes(-4,-3)) / 2
+            self.ordered_velocity_derivative_K = ordered
+            self.w_K = (ordered + ordered.swapaxes(-4,-3)) / 2
 
             if exchangeVelocity:
                 exchange0=self.exchange_K
@@ -450,7 +434,7 @@ class Velocity(Energy):
                     for b in range(3):
                         for c in range(3):
                             partial2V = (H3[..., a, b, c, :, :]
-                                - 1j * comm(connectionDerivative2[..., c, b, a, :, :], H0)
+                                - 1j * connectionDerivative2[..., c, b, a, :, :] * energy_difference
                                 - 1j * comm(connectionDerivative1[..., b, a, :, :], H1[..., c, :, :])
                                 - 1j * comm(connectionDerivative1[..., c, a, :, :], H1[..., b, :, :])
                                 - 1j * comm(AA_K_H[..., a, :, :], H2[..., b, c, :, :])
@@ -463,10 +447,43 @@ class Velocity(Energy):
                                 - 1j * comm(AA_K_H[..., c, :, :], self.w_K[..., a, b, :, :])
                             )
                 del connectionDerivative2
-            del connectionDerivative1, partialV
+            del connectionDerivative1
             if self.verbose==2: showElapsedTime(extraInfo=f"higer order velocity modification with position operators finished")
 
         self.electronic = vertices_from_stage(self, velocityProjectionList)
+
+    def _fold_spatial_moment(self, order, cached):
+        """Interpolate bare k derivatives component by component in the band basis.
+
+        RHam_R contains the first spatial moment, including the OpenMX energy
+        convention. Extra factors of R generate the higher moments during
+        folding when a real-space cache is absent.
+        """
+        from itertools import combinations_with_replacement, permutations
+        model = self.model
+        directions = (3,) * order
+        n = self.energies.shape[-1]
+        result = np.empty(self.kgrid + directions + (n, n), complex)
+        mesh = np.empty(self.kgrid + (model.norbs, model.norbs), complex)
+        indices = [tuple(index) for index in np.asarray(model.iRvec) % self.kgrid]
+        cart = np.asarray(model.iRvec) @ model.lattice
+        adjoint = self.vectors.conj().swapaxes(-2, -1)
+        scale = (1j ** order) * np.prod(self.kgrid)
+        for axes in combinations_with_replacement(range(3), order):
+            mesh.fill(0)
+            if cached is None:
+                blocks = model.RHam_R[:, axes[0]]
+                weights = self.phaseFactorR * cart[:, axes[1:]].prod(axis=1)
+            else:
+                blocks = cached[(slice(None),) + axes]
+                weights = self.phaseFactorR
+            for index, weight, block in zip(indices, weights, blocks):
+                mesh[index] += weight * block
+            matrix = np.fft.ifftn(mesh, axes=(0, 1, 2)) * scale
+            rotated = adjoint @ matrix @ self.vectors
+            for component in set(permutations(axes)):
+                result[(slice(None),) * 3 + component] = rotated
+        return result
 
 def _angular_torque_projections(stage, moment, projected_moments, moment_derivative,
                                 hamiltonian, angularProjectionList, angularTorqueProjectionList,

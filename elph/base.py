@@ -67,10 +67,6 @@ class EPCModel(ABC):
             snapshot.AA_R_W[snapshot.iRvecIndex[(0,0,0)]][:,indices,indices] += orbital_u
         if not omitRHam:
             snapshot._refreshHamiltonianDerivedMatrices()
-            if model.RRHam_R is not None:
-                snapshot.getRRHam_R()
-            if model.RRRHam_R is not None:
-                snapshot.getRRRHam_R()
             snapshot._refreshExchangeDerivedMatrices()
         return snapshot
 

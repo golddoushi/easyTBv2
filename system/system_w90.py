@@ -306,8 +306,6 @@ class System_w90(System):
         #'''
         # 12. compute the R H_R, R \otimes R H_R and R \otimes R \otimes R H_R, for the further calcs. on velocities 
         self.getRHam_R()
-        self.getRRHam_R()
-        self.getRRRHam_R()
         self.getSpinMatrice()
         # 13. compute orbital angular moment operator
         self.atomOrbAM=self.orbitalAngularMomentCubic()
@@ -367,7 +365,7 @@ class System_w90(System):
         system.posinfo['lattice'] = source.lattice_ang.copy()
         system.posinfo['pos ions (frac.)'] = source.positions_frac.copy()
         system.posinfo['pos ions (cart.)'] = source.positions_frac@source.lattice_ang
-        system.getRHam_R(); system.getRRHam_R(); system.getRRRHam_R()
+        system.getRHam_R()
         system.epcReferenceProvenance = dict(source.provenance)
         system.epcPositionKind = 'full_equilibrium_MMN' if getAA else 'fixed_Wannier_centres'
         # The currently reviewed source loader is scalar, with spin degeneracy
@@ -984,5 +982,3 @@ class System_w90(System):
         else:
             super().symmerizeHamAndOverlap(spinor, saxis, spin_basis, symOpSelection, atomicMagMomList, 'w90', print_row, print_col)
         self.getRHam_R()
-        self.getRRHam_R()
-        self.getRRRHam_R()

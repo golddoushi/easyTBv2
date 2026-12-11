@@ -93,8 +93,6 @@ class System_omx(System):
 
         self.ham_R=self.energy_R      # set ham_R to track energy_R, for Ham. manipulation
         self.getRHam_R()
-        self.getRRHam_R()
-        self.getRRRHam_R()
         self.getRO_R()
         self.getSpinMatrice()
 
@@ -168,6 +166,7 @@ class System_omx(System):
         #return super().getRHam_R()
         #'''
         # compute with tight-binding approximation
+        self._invalidate_higher_moments()
         self.RHam_R=np.zeros((self.nRvec,3,self.norbs,self.norbs),dtype=complex)
         print(f"calculating R \dot H_R on lattice with {self.nRvec} lattice points")
         dr=self.rList[:,:,None]-self.rList[:,None,:] # distance in cell, r_source - r_target
@@ -187,6 +186,7 @@ class System_omx(System):
             R_cart = Rvec @ self.lattice
             R_tensor2 = R_cart[:, None] * R_cart[None, :]
             self.RRHam_R[iR] = self.energy_R[iR, None, None, :, :] * R_tensor2[:, :, None, None]
+        return self.RRHam_R
 
     def getRRRHam_R(self):
         # 3rd derivative spatial moment (u)
@@ -196,6 +196,7 @@ class System_omx(System):
             R_cart = Rvec @ self.lattice
             R_tensor3 = R_cart[:, None, None] * R_cart[None, :, None] * R_cart[None, None, :]
             self.RRRHam_R[iR] = self.energy_R[iR, None, None, None, :, :] * R_tensor3[:, :, :, None, None]
+        return self.RRRHam_R
     
     def getRO_R(self):
         #return super().getRHam_R()
@@ -211,6 +212,4 @@ class System_omx(System):
     def symmerizeHamAndOverlap(self, spinor=False, saxis: np.ndarray = np.array([0,0,-1]), spin_basis: np.ndarray = np.zeros((2,2)), symOpSelection: list = [], atomicMagMomList: list = [], print_row=(0,1,2,3,), print_col=(0,1,2,3,)):
         super().symmerizeHamAndOverlap(spinor, saxis, spin_basis, symOpSelection, atomicMagMomList, "openmx", print_row, print_col)
         self.getRHam_R()
-        self.getRRHam_R()
-        self.getRRRHam_R()
         self.getRO_R()

@@ -1,5 +1,6 @@
 import numpy as np
 import copy
+from functools import cached_property
 from scipy import linalg
 from scipy.special import jv
 from auxiliary import showElapsedTime, pseudoRotation, print_matrix, getWholeSymmetryOperator
@@ -51,8 +52,6 @@ class System:
         self.overlap_R:np.ndarray=None
         # position x Hamitonian
         self.RHam_R:np.ndarray=None
-        self.RRHam_R:np.ndarray=None
-        self.RRRHam_R:np.ndarray=None
         self.AA_R_W:np.ndarray=None # Berry connection, the expectation of position r
         # spin convention, "VASP" collect the same spin at one block, while "QE" collect the same orbital at one small block
         self.format="VASP"
@@ -93,6 +92,22 @@ class System:
         # reporting tag
         self.verbose:bool=True
     
+    @cached_property
+    def RRHam_R(self):
+        """Second Hamiltonian moment, materialized only on explicit access."""
+        if self.RHam_R is not None:
+            return self.getRRHam_R()
+
+    @cached_property
+    def RRRHam_R(self):
+        """Third Hamiltonian moment, materialized only on explicit access."""
+        if self.RHam_R is not None:
+            return self.getRRRHam_R()
+
+    def _invalidate_higher_moments(self):
+        self.__dict__.pop("RRHam_R", None)
+        self.__dict__.pop("RRRHam_R", None)
+
     def getRHam_R(self):
         '''
         Calc. the matrix (R+d) * H_R, in unit length*energy, usually angstrom*eV. 
@@ -102,6 +117,7 @@ class System:
         The matrix element of H_R is t_{d+R}, where d is the dist. between orbs. in home cell, R is Bravais vector (both in cart. coors.).
         So, the matrix element of (R+d) * H_R is R t_{d+R}. Since R+d is rank-1 and 3-d, R t_{d+R} is also 3-d.
         '''
+        self._invalidate_higher_moments()
         self.RHam_R=np.zeros((self.nRvec,3,self.norbs,self.norbs),dtype=complex)
         if self.verbose: print(f"calculating R \dot H_R on lattice with {self.nRvec} lattice points")
         dr=self.rList[:,:,None]-self.rList[:,None,:] # distance in cell, r_source - r_target
@@ -117,6 +133,7 @@ class System:
             R_cart = Rvec @ self.lattice
             R_tensor2 = R_cart[:, None] * R_cart[None, :]
             self.RRHam_R[iR] = self.ham_R[iR, None, None, :, :] * R_tensor2[:, :, None, None]
+        return self.RRHam_R
 
     def getRExchange_R(self):
         '''Build R_a H_XC(R), the bare first k derivative of the exchange Hamiltonian.'''
@@ -148,6 +165,7 @@ class System:
             R_cart = Rvec @ self.lattice
             R_tensor3 = R_cart[:, None, None] * R_cart[None, :, None] * R_cart[None, None, :]
             self.RRRHam_R[iR] = self.ham_R[iR, None, None, None, :, :] * R_tensor3[:, :, :, None, None]
+        return self.RRRHam_R
 
     def getSpinMatrice(self,projectedOrbIndex=[]):
         '''
@@ -1213,8 +1231,6 @@ class System:
     def _refreshHamiltonianDerivedMatrices(self, omitRHam=False):
         if not omitRHam:
             self.getRHam_R()
-            if self.RRHam_R is not None: self.getRRHam_R()
-            if self.RRRHam_R is not None: self.getRRRHam_R()
         else:
             # disable the three matrices since they are not updated accordingly
             self.RHam_R, self.RRHam_R, self.RRRHam_R = None, None, None
@@ -1518,29 +1534,27 @@ class System:
                         
                 # Map matrices. We use += to correctly fold multiple primitive hoppings 
                 # into the same supercell bond (e.g. self-interaction within the supercell)
+                rows = orb_map[:, icell1]
+                cols = orb_map[:, icell2]
+                block = np.ix_(rows, cols)
                 if change is not None:
-                    block = np.ix_(orb_map[:, icell1], orb_map[:, icell2])
                     new_ham_dict[R_sc_tuple][block] += change[icell1]
                 if iR >= original_count:
                     continue
-                for i_pc in range(norbs_pc):
-                    for j_pc in range(norbs_pc):
-                        I_sc = orb_map[i_pc, icell1]
-                        J_sc = orb_map[j_pc, icell2]
-                        new_ham_dict[R_sc_tuple][I_sc, J_sc] += self.ham_R[iR, i_pc, j_pc]
-                        if has_overlap: new_overlap_dict[R_sc_tuple][I_sc, J_sc] += self.overlap_R[iR, i_pc, j_pc]
-                        if has_AA:
-                            new_AA_dict[R_sc_tuple][:, I_sc, J_sc] += self.AA_R_W[iR, :, i_pc, j_pc]
-                            # Translating both orbitals by c1 translates r by c1*S.
-                            # In orthogonal point-orbital TB this moves each onsite
-                            # center to its actual location in the enlarged cell.
-                            if has_overlap:
-                                new_AA_dict[R_sc_tuple][:, I_sc, J_sc] += (c1 @ self.lattice) * self.overlap_R[iR, i_pc, j_pc]
-                            elif i_pc == j_pc and np.all(R_pc == 0):
-                                new_AA_dict[R_sc_tuple][:, I_sc, J_sc] += c1 @ self.lattice
-                        for name, value in extra_arrays.items():
-                            new_extra_dict[name][R_sc_tuple][I_sc, J_sc] += value[iR, i_pc, j_pc]
-                            
+                new_ham_dict[R_sc_tuple][block] += self.ham_R[iR]
+                if has_overlap:
+                    new_overlap_dict[R_sc_tuple][block] += self.overlap_R[iR]
+                if has_AA:
+                    position = new_AA_dict[R_sc_tuple]
+                    position[(slice(None),) + block] += self.AA_R_W[iR]
+                    shift = c1 @ self.lattice
+                    if has_overlap:
+                        position[(slice(None),) + block] += shift[:, None, None] * self.overlap_R[iR]
+                    elif np.all(R_pc == 0):
+                        position[:, rows, cols] += shift[:, None]
+                for name, value in extra_arrays.items():
+                    new_extra_dict[name][R_sc_tuple][block] += value[iR]
+
         # 4. Pack into standard System arrays
         new_nRvec = len(new_ham_dict)
         self.iRvec = np.empty((new_nRvec, 3), dtype=int)
@@ -1579,7 +1593,6 @@ class System:
         for name in electronic_names:
             setattr(self, name, mapped_operators.pop(name))
 
-        # 6. Reconstruct dependent operators
         self._refreshExchangeDerivedMatrices()
         self._refreshHamiltonianDerivedMatrices(omitRHam=omitRHam)
         
@@ -2404,8 +2417,6 @@ class System:
         # 5. Trigger updates for internal operator dependencies
         self._refreshExchangeDerivedMatrices()
         self.getRHam_R()
-        if self.RRHam_R is not None: self.getRRHam_R()
-        if self.RRRHam_R is not None: self.getRRRHam_R()
         if hasattr(self, 'getSpinMatrice'): self.getSpinMatrice()
         if hasattr(self, 'getOrbitalMatrice'): self.getOrbitalMatrice()
         
