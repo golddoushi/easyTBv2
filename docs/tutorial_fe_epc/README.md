@@ -231,7 +231,7 @@ done
     --cartesian-epc "$EPC" --exclude-q .5 0 0 --out "$P/native/ssh_fit"
 
 band=("$PY" "$REPO/inputBand.py" --seeds "$WANNIER/wannier90.1" "$WANNIER/wannier90.2"
-      --kpoints "$P/KPOINTS" --supercell 2 1 1 --workers 8 --compare --compare-max-ev 10)
+      --kpoints "$P/KPOINTS" --supercell 2 1 1 --workers 16 --compare --compare-max-ev 10)
 "${band[@]}" --eigenval "$P/base/EIGENVAL" --subdir "$P/native/base"
 for case in L+0.0025 L+0.005 L+0.010 L+0.100 L+0.150; do
     for route in cart ssh; do
@@ -417,7 +417,7 @@ The example uses `--grid 21 21 21 --k-batch-size 27` for both routes. The solver
 cell=(0 2 2  2 0 2  2 2 0)
 EF=$(awk '/E-fermi/ {ef=$3} END {if (ef=="") exit 1; print ef}' "$WORK/scf/OUTCAR")
 run16=("$PY" "$REPO/inputIFT.py" --fermi-energy "$EF" --omega 1 --eta .1
-       --grid 21 21 21 --k-batch-size 27 --workers 9)
+       --grid 21 21 21 --k-batch-size 27 --workers 96)
 for case in base T0K T150K T300K; do
     # Direct route
     d="$WORK/wannier_ZG/$case"
